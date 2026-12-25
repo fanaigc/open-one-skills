@@ -1,0 +1,112 @@
+---
+name: open-one-focus
+description: Operate the 晨汐日课 (open-one) personal focus board via its zero-dependency Node 22+ REST CLI or Streamable HTTP MCP endpoint. Use when reading today/week/month context, quick-adding tasks with idempotency keys, importing library items, managing subtasks, updating or rescheduling tasks, planning a day, or guiding a confirmed evening shutdown and reflection.
+license: MIT
+compatibility: Node.js >= 22 (zero external npm dependencies)
+---
+
+# 晨汐日课（open-one）AI 专注看板操作规范
+
+通过统一 HTTP 通道操作「晨汐日课（open-one）」状态底座。本技能零第三方依赖，支持脱离主仓库独立安装与运行（如 `npx skills add fanaigc/open-one-skills --skill open-one-focus -g`）。
+
+## 必须遵守的操作铁律
+
+1. **禁止旁路直写 SQLite**：永远通过 `scripts/open-one.mjs`（REST API）或 `POST /mcp` 调用后端，严禁直接读写任何 `.sqlite` 数据库文件。
+2. **先读上下文，写后必回读核对**：
+   - 任何规划、改期或复盘前先读取目标日上下文（`today`）。
+   - `add` 返回体不含所属日期与 MIT 标记，写入后须回读目标日或任务库核对落位。
+3. **每个逻辑动作使用唯一幂等键**：
+   - 调用 `add` 或 `plan` 时**始终传入唯一且稳定的 `--idempotency-key` / `clientRequestId`**；
+   - 超时重试必须复用**相同的键、相同的目标日期和相同的载荷**；新意图必须换新键；
+   - `update`、`import-library`、`add-subtask`、`update-subtask`、`delete-subtask`、`summary` 无全局幂等键保护，超时不确定是否落库时**先回读再决定是否补做**，严禁盲目重试。
+4. **高危删除与替换必须先确认**：
+   - `delete` 会物理删除任务并级联删除子任务，`delete-subtask` 会物理删除单条子任务（均仅 `full` 凭据可用）；
+   - `plan --replace`（或 JSON 内 `replaceExisting: true`）会**物理删除目标日全部未完成任务（含未完成 MIT）及子任务**；
+   - 默认只追加（不传 `--replace`）。凡涉及删除或替换，必须先向用户列出将被删除的清单并取得明确同意。
+5. **保护用户原有复盘手记（确认式晚间收口）**：
+   - 严禁自动帮用户勾选完成任务、擅自改期、清空 MIT 或猜测心情；
+   - 写入每日总结前，先读取目标日已有的 `highlight` 与 `note`，在对话中拟稿并展示差异，经用户明确确认后再写入（未确认前可用 `--draft`）；保存时显式保留已有非空内容并写后回读。
+6. **区分多步工具的部分失败**：
+   - 通过 MCP 调用 `upsert_mit` 或 `update_task` 同时组合多个动作时，各步骤分独立事务执行，后一步失败**不会回滚前一步**；收到 `result.isError: true` 时先回读状态再止损。
+
+## 领域语义与枚举速查
+
+- **MIT（今日要事）**：每日最多 1 条，必须有明确日期（无日期任务不能设为 MIT）。`clear-mit` 会将 MIT **降级**为普通待办，不删除任务与子任务。
+- **日期参数区分**：`add` 不传 `--date` 时按文本解析日期或默认今日；`--date ""` 存入任务库（默认 `inbox`）；`update --date null` 退回任务库（可配合 `--kind inbox|template`）。
+- **任务库（`inbox` vs `template`）**：使用 `import-library <itemId>` 导入某日——`inbox` 为**原子移动**（原条目从收集箱消失，子任务跟随），`template` 为**克隆**（保留原模板）；不要把“按标题复制新建”误报为“已从收集箱移入今日”。
+- **常用枚举**：
+  - `--time-type`：`scheduled`（指定时段）| `deadline`（截止时间）| `flexible`（随时可做）
+  - `--mood`：`心流专注` | `平稳推进` | `略感疲惫` | `需要休息` | `""`
+  - `plan` JSON 结构：`{ "mit": { "title": "...", "tag": "#深度成长", "duration": "60m", "timeType": "scheduled", "timeLabel": "09:30 - 11:00", "subtasks": ["..."] }, "tasks": [ ... ] }`（`mit` 省略则保留原 MIT，`mit: null` 则降级原 MIT）。
+- **自省真相源**：完整命令帮助见 `node scripts/open-one.mjs --help`；REST OpenAPI 见 `GET /api/openapi.json`；MCP 工具见 `POST /mcp` 的 `tools/list`。
+
+## 配置与连通诊断（兼容 `zsh` / `bash` 与独立安装）
+
+在**本技能目录**下执行 `node scripts/open-one.mjs <subcommand>`（避免在 `zsh` 下把含空格命令塞进标量变量再直接 `$VAR` 调用）。
+
+支持两种配置方式（环境变量优先于配置文件）：
+
+1. **环境变量**（推荐用于 Bot / CI / 容器）：
+   - `OPEN_ONE_API_URL`：后端地址（如 `http://127.0.0.1:3001` 或局域网服务地址）
+   - `OPEN_ONE_API_TOKEN`：可选 Bearer Token（日常个人管家推荐只授予受限写令牌 `OPEN_ONE_SAFE_WRITE_TOKEN`）
+   - `OPEN_ONE_TIMEOUT_MS`：可选请求超时毫秒数（默认 `15000`）
+   - `OPEN_ONE_NO_DOTENV=1`：显式禁用一切本地 `.env` 文件回退
+2. **本机独立配置文件**（适用于多终端免重复导环境变量）：
+   - 在 `~/.config/open-one/env`（或 `OPEN_ONE_ENV_FILE` 指定路径）写入 `OPEN_ONE_API_URL=...` 与可选 `OPEN_ONE_API_TOKEN=...`。
+   - **凭据隔离原则**：一旦进程环境显式设置了 `OPEN_ONE_API_URL` 或 `OPEN_ONE_API_TOKEN`，脚本绝不会再从任何本地文件回退继承 `OPEN_ONE_API_TOKEN`。
+
+```bash
+# 0. 一键诊断联通、鉴权与当前服务端日期（绝不回显令牌明文）
+node scripts/open-one.mjs doctor
+
+# 1. 读取今日、指定日、本周、月度热力图与任务库
+node scripts/open-one.mjs today
+node scripts/open-one.mjs today --date "$TARGET_DATE"
+node scripts/open-one.mjs week
+node scripts/open-one.mjs calendar --month "2026-12"
+node scripts/open-one.mjs library --kind inbox --query "$KEYWORD"
+
+# 2. 自然语言快记（务必传唯一幂等键，值全部加引号）
+REQ_KEY="add-$(date +%Y%m%d%H%M%S)-01"
+node scripts/open-one.mjs add "明天 14:00-15:00 产品评审 #深度成长" --idempotency-key "$REQ_KEY"
+
+# 无日期存入收集箱（同样带唯一幂等键）
+INBOX_KEY="inbox-$(date +%Y%m%d%H%M%S)-01"
+node scripts/open-one.mjs add "整理年度相册 #生活琐事" --date "" --kind inbox --idempotency-key "$INBOX_KEY"
+
+# 3. 更新任务、改期、任务库导入、管理子任务、晋升/降级 MIT
+node scripts/open-one.mjs update "$TASK_ID" --done
+node scripts/open-one.mjs update "$TASK_ID" --date "$NEXT_DATE" --time-type flexible --time-label ""
+node scripts/open-one.mjs import-library "$LIB_ITEM_ID" --date "$TARGET_DATE"
+node scripts/open-one.mjs add-subtask "$TASK_ID" "确认评审议程"
+node scripts/open-one.mjs update-subtask "$SUBTASK_ID" --done
+node scripts/open-one.mjs delete-subtask "$SUBTASK_ID"
+node scripts/open-one.mjs promote-mit "$TASK_ID" --date "$TARGET_DATE"
+node scripts/open-one.mjs clear-mit --date "$TARGET_DATE"
+
+# 4. 单事务批量规划（默认追加；使用 --file 传入 JSON 文件避免壳转义问题）
+PLAN_KEY="plan-${TARGET_DATE}-01"
+node scripts/open-one.mjs plan --date "$TARGET_DATE" --file "$PLAN_JSON_PATH" --idempotency-key "$PLAN_KEY"
+
+# 5. 经用户确认后保存每日总结（显式保留已有 note 与 highlight）
+node scripts/open-one.mjs summary \
+  --date "$TARGET_DATE" \
+  --mood "$MOOD" \
+  --highlight "$HIGHLIGHT_TEXT" \
+  --note "$PRESERVED_OR_UPDATED_NOTE" \
+  --tomorrow-tip "$TOMORROW_TIP"
+
+# 6. 核对审计日志
+node scripts/open-one.mjs activity --limit 10
+```
+
+## 标准工作流
+
+1. **早间规划**：`today` 查看逾期与既有安排 → `library --kind inbox` 检索待办 → 在对话中提出建议 MIT 与 3–5 项待办 → 经用户确认后用 `plan`（不加 `--replace`，带唯一幂等键）或 `import-library` 落库 → 回读 `today` 核对。
+2. **随时快记**：口语化任务直接用 `add` + 唯一幂等键交给后端解析日期与时刻；无日期灵感传 `--date "" --kind inbox` → 回读核对。
+3. **确认式晚间收口（Daily Shutdown）**：
+   - 运行 `today` 读取当日完成项、未完成项及现有 `summary.highlight` / `summary.note`；
+   - 在对话中列出未完成项请用户逐项拍板（顺延明天 / 退回收集箱 / 保留不动），并给出总结草稿与差异对比；
+   - 仅按用户明确指令执行更新，保存总结时显式传全 `highlight` 与 `note` 防止覆盖长手记；
+   - 若发现期间数据已变化，先停止写入并向用户汇报最新状态，完成后回读确认。
+4. **周报与月度复盘**：运行 `week` 获取 7 天完成率、MIT 达成天数、标签专注时长与每日手记（或运行 `calendar` 看整月节律），输出结构化复盘。

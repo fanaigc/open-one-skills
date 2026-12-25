@@ -1,0 +1,665 @@
+#!/usr/bin/env node
+/**
+ * 晨汐日课 (open-one) 零依赖 Node 22+ CLI。
+ * 严格通过 backend HTTP REST API 读写数据，绝不直接操作 SQLite 文件。
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CLI_VERSION = '0.2.0';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
+
+const BOOLEAN_FLAGS = new Set([
+  'help',
+  'version',
+  'mit',
+  'done',
+  'undone',
+  'replace',
+  'draft',
+  'include-scheduled',
+]);
+
+function parseEnvFile(filePath, allowedKeys, allowToken) {
+  if (!filePath || !fs.existsSync(filePath)) return false;
+  const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const cleaned = trimmed.startsWith('export ') ? trimmed.slice(7).trim() : trimmed;
+    const eqIdx = cleaned.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = cleaned.slice(0, eqIdx).trim();
+    const val = cleaned.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, '');
+    if (!key || !allowedKeys.has(key) || key in process.env) continue;
+    if (key === 'OPEN_ONE_API_TOKEN' && !allowToken) continue;
+    process.env[key] = val;
+  }
+  return true;
+}
+
+function isOpenOneWorkspaceRoot(dirPath) {
+  try {
+    const pkgPath = path.join(dirPath, 'package.json');
+    const backendPkgPath = path.join(dirPath, 'backend', 'package.json');
+    if (!fs.existsSync(pkgPath) || !fs.existsSync(backendPkgPath)) return false;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    return pkg?.name === 'open-one';
+  } catch {
+    return false;
+  }
+}
+
+function loadFallbackEnv() {
+  // Never override explicit caller environment or inherit tokens from files
+  // when caller explicitly configures URL/token or disables dotenv fallback.
+  if (process.env.OPEN_ONE_NO_DOTENV === '1') return;
+  const hasExplicitUrl = process.env.OPEN_ONE_API_URL !== undefined;
+  const hasExplicitToken = process.env.OPEN_ONE_API_TOKEN !== undefined;
+  if (hasExplicitUrl && hasExplicitToken) return;
+
+  const allowTokenInheritance = !hasExplicitUrl && !hasExplicitToken;
+
+  // 1. Standalone user config: OPEN_ONE_ENV_FILE or ~/.config/open-one/env
+  const userConfigPath =
+    (process.env.OPEN_ONE_ENV_FILE || '').trim() ||
+    path.join(os.homedir(), '.config', 'open-one', 'env');
+  const userAllowedKeys = new Set([
+    'OPEN_ONE_API_URL',
+    'OPEN_ONE_API_TOKEN',
+    'OPEN_ONE_TIMEOUT_MS',
+    'OPEN_ONE_ACTOR',
+  ]);
+  const loadedUserConfig = parseEnvFile(userConfigPath, userAllowedKeys, allowTokenInheritance);
+
+  // 2. Monorepo .env fallback (only when actually running inside the open-one repository)
+  if (!loadedUserConfig && isOpenOneWorkspaceRoot(CANDIDATE_REPO_ROOT)) {
+    const repoEnvPath = path.join(CANDIDATE_REPO_ROOT, '.env');
+    const repoAllowedKeys = new Set([
+      'BACKEND_HOST',
+      'BACKEND_PORT',
+      'OPEN_ONE_API_URL',
+      'OPEN_ONE_API_TOKEN',
+      'OPEN_ONE_TIMEOUT_MS',
+    ]);
+    parseEnvFile(repoEnvPath, repoAllowedKeys, allowTokenInheritance);
+  }
+}
+
+loadFallbackEnv();
+
+const host = process.env.BACKEND_HOST || '127.0.0.1';
+const port = process.env.BACKEND_PORT || '3001';
+const BASE_URL = (process.env.OPEN_ONE_API_URL || `http://${host}:${port}`).replace(/\/$/, '');
+const API_TOKEN = (process.env.OPEN_ONE_API_TOKEN || '').trim();
+const DEFAULT_ACTOR = (process.env.OPEN_ONE_ACTOR || 'open-one-cli').trim() || 'open-one-cli';
+const rawTimeout = Number(process.env.OPEN_ONE_TIMEOUT_MS ?? 15000);
+const TIMEOUT_MS = Number.isFinite(rawTimeout) && rawTimeout > 0 ? Math.floor(rawTimeout) : 15000;
+
+function parseArgs(argv) {
+  const positionals = [];
+  const flags = {};
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (afterDoubleDash) {
+      positionals.push(arg);
+      continue;
+    }
+    if (arg === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (arg === '-h') {
+      flags.help = true;
+      continue;
+    }
+    if (arg === '-v') {
+      flags.version = true;
+      continue;
+    }
+    if (!arg.startsWith('--')) {
+      positionals.push(arg);
+      continue;
+    }
+    const stripped = arg.slice(2);
+    const eqIdx = stripped.indexOf('=');
+    if (eqIdx !== -1) {
+      const key = stripped.slice(0, eqIdx);
+      const val = stripped.slice(eqIdx + 1);
+      if (BOOLEAN_FLAGS.has(key)) {
+        flags[key] = val !== 'false' && val !== '0';
+      } else {
+        flags[key] = val;
+      }
+      continue;
+    }
+    if (BOOLEAN_FLAGS.has(stripped)) {
+      flags[stripped] = true;
+      continue;
+    }
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith('--')) {
+      flags[stripped] = next;
+      i += 1;
+    } else {
+      flags[stripped] = true;
+    }
+  }
+  return { positionals, flags };
+}
+
+async function readStdinText() {
+  if (process.stdin.isTTY) return '';
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8').trim();
+}
+
+async function apiRequest(apiPath, options = {}) {
+  const { method = 'GET', body, idempotencyKey } = options;
+  const headers = {};
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (API_TOKEN) {
+    headers.Authorization = `Bearer ${API_TOKEN}`;
+  }
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
+  }
+
+  let res;
+  try {
+    res = await fetch(`${BASE_URL}${apiPath}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (err) {
+    const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    const detail = isTimeout
+      ? `请求超时（>${TIMEOUT_MS}ms）`
+      : err instanceof Error
+        ? err.message
+        : String(err);
+    const wrapped = new Error(
+      `无法连接后端 ${BASE_URL}：${detail}（请确认服务已启动，并检查 OPEN_ONE_API_URL 或 ~/.config/open-one/env）`,
+    );
+    wrapped.code = isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR';
+    throw wrapped;
+  }
+
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+
+  if (!res.ok || !json || json.ok === false) {
+    const errMsg = json?.error?.message || `HTTP ${res.status}`;
+    const errCode = json?.error?.code || 'HTTP_ERROR';
+    const err = new Error(errMsg);
+    err.code = errCode;
+    err.status = res.status;
+    err.details = json?.error?.details;
+    throw err;
+  }
+  return json;
+}
+
+async function resolveTargetDate(explicitDate) {
+  if (explicitDate && typeof explicitDate === 'string') return explicitDate;
+  const today = await apiRequest('/api/context/today');
+  return today.data.todayKey;
+}
+
+function printHelp() {
+  console.log(`晨汐日课 (open-one) CLI v${CLI_VERSION} — 经 HTTP API 操作专注看板
+当前目标地址: ${BASE_URL}（可通过环境变量 OPEN_ONE_API_URL / OPEN_ONE_API_TOKEN 或 ~/.config/open-one/env 配置）
+
+用法:
+  open-one.mjs doctor
+  open-one.mjs health
+  open-one.mjs today [--date YYYY-MM-DD]
+  open-one.mjs week [--start YYYY-MM-DD]
+  open-one.mjs calendar [--month YYYY-MM] [--year YYYY --month M]
+  open-one.mjs library [--kind all|inbox|template] [--query <关键词>] [--include-scheduled]
+  open-one.mjs add <自然语言文本> [--date YYYY-MM-DD|""] [--reference-date YYYY-MM-DD] [--tag #标签] [--mit] [--kind inbox|template] [--actor <名>] [--idempotency-key <键>]
+  open-one.mjs update <taskId> [--title <标题>] [--done|--undone] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--actor <名>]
+  open-one.mjs delete <taskId> [--actor <名>]
+  open-one.mjs import-library <itemId> [--date YYYY-MM-DD] [--mit] [--actor <名>]
+  open-one.mjs promote-mit <taskId> [--date YYYY-MM-DD] [--actor <名>]
+  open-one.mjs clear-mit [--date YYYY-MM-DD] [--actor <名>]
+  open-one.mjs add-subtask <taskId> <子任务标题> [--actor <名>]
+  open-one.mjs update-subtask <subtaskId> [--title <标题>] [--done|--undone] [--actor <名>]
+  open-one.mjs delete-subtask <subtaskId> [--actor <名>]
+  open-one.mjs plan [--date YYYY-MM-DD] [--file <json路径>] [--replace] [--actor <名>] [--idempotency-key <键>]
+  open-one.mjs summary [--date YYYY-MM-DD] [--mood 心流专注|平稳推进|略感疲惫|需要休息] [--highlight <高光>] [--tomorrow-tip <微调>] [--note <正文>] [--draft] [--actor <名>]
+  open-one.mjs activity [--limit 20]`);
+}
+
+async function runDoctor() {
+  const health = await apiRequest('/api/health');
+  let authOk = false;
+  let authError = null;
+  let todayKey = null;
+  let rev = health.rev ?? null;
+
+  try {
+    const today = await apiRequest('/api/context/today');
+    authOk = true;
+    todayKey = today.data?.todayKey ?? null;
+    rev = today.rev ?? rev;
+  } catch (err) {
+    authOk = false;
+    authError = {
+      code: err?.code || 'AUTH_CHECK_FAILED',
+      status: err?.status,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+
+  return {
+    ok: authOk,
+    data: {
+      cliVersion: CLI_VERSION,
+      nodeVersion: process.version,
+      baseUrl: BASE_URL,
+      tokenConfigured: Boolean(API_TOKEN),
+      health: health.data,
+      authOk,
+      ...(todayKey ? { todayKey } : {}),
+      ...(rev !== null ? { rev } : {}),
+      ...(authError ? { authError } : {}),
+    },
+  };
+}
+
+async function main() {
+  const { positionals, flags } = parseArgs(process.argv.slice(2));
+  const cmd = positionals[0];
+
+  if (flags.version || cmd === 'version') {
+    console.log(JSON.stringify({ ok: true, data: { cliVersion: CLI_VERSION, nodeVersion: process.version } }, null, 2));
+    return;
+  }
+
+  if (!cmd || cmd === 'help' || flags.help) {
+    printHelp();
+    return;
+  }
+
+  const actor =
+    typeof flags.actor === 'string' && flags.actor.trim() ? flags.actor.trim() : DEFAULT_ACTOR;
+  const idempotencyKey =
+    typeof flags['idempotency-key'] === 'string' ? flags['idempotency-key'].trim() : undefined;
+
+  let out;
+
+  switch (cmd) {
+    case 'doctor': {
+      out = await runDoctor();
+      console.log(JSON.stringify(out, null, 2));
+      if (!out.ok) process.exit(1);
+      return;
+    }
+
+    case 'health':
+      out = await apiRequest('/api/health');
+      break;
+
+    case 'today': {
+      const date = typeof flags.date === 'string' ? flags.date.trim() : '';
+      out = date
+        ? await apiRequest(`/api/context/day/${encodeURIComponent(date)}`)
+        : await apiRequest('/api/context/today');
+      break;
+    }
+
+    case 'week': {
+      const start = typeof flags.start === 'string' ? flags.start.trim() : '';
+      const q = start ? `?start=${encodeURIComponent(start)}` : '';
+      out = await apiRequest(`/api/context/week${q}`);
+      break;
+    }
+
+    case 'calendar': {
+      let year;
+      let month;
+      const monthFlag = typeof flags.month === 'string' ? flags.month.trim() : '';
+      const yearFlag = typeof flags.year === 'string' ? flags.year.trim() : '';
+
+      if (/^\d{4}-\d{2}$/.test(monthFlag)) {
+        const parts = monthFlag.split('-').map(Number);
+        year = parts[0];
+        month = parts[1];
+      } else if (yearFlag || monthFlag) {
+        const todayKey = await resolveTargetDate(undefined);
+        const [defYear, defMonth] = todayKey.split('-').map(Number);
+        year = yearFlag ? Number(yearFlag) : defYear;
+        month = monthFlag ? Number(monthFlag) : defMonth;
+      } else {
+        const todayKey = await resolveTargetDate(undefined);
+        const [defYear, defMonth] = todayKey.split('-').map(Number);
+        year = defYear;
+        month = defMonth;
+      }
+
+      if (
+        !Number.isInteger(year) ||
+        year < 2000 ||
+        year > 2100 ||
+        !Number.isInteger(month) ||
+        month < 1 ||
+        month > 12
+      ) {
+        throw new Error('用法: open-one.mjs calendar [--month YYYY-MM] [--year YYYY --month M]');
+      }
+      out = await apiRequest(`/api/calendar?year=${year}&month=${month}`);
+      break;
+    }
+
+    case 'library': {
+      const kind = typeof flags.kind === 'string' ? flags.kind : 'all';
+      const query = typeof flags.query === 'string' ? flags.query.trim().toLowerCase() : '';
+      const includeScheduled = Boolean(flags['include-scheduled']);
+      const ws = await apiRequest('/api/workspace');
+      const matches = (item) =>
+        !query ||
+        item.title.toLowerCase().includes(query) ||
+        item.tag.toLowerCase().includes(query) ||
+        (item.subtasks || []).some((s) => s.title.toLowerCase().includes(query));
+
+      const library = (ws.data.library || []).filter((item) => {
+        if (kind !== 'all' && item.kind !== kind) return false;
+        return matches(item);
+      });
+
+      const resultData = { kind, query, library };
+      if (includeScheduled) {
+        const scheduledTasks = [];
+        for (const [dateKey, day] of Object.entries(ws.data.days || {})) {
+          if (day.mit && matches(day.mit)) {
+            scheduledTasks.push({ ...day.mit, date: dateKey, isMit: true });
+          }
+          for (const t of day.tasks || []) {
+            if (matches(t)) {
+              scheduledTasks.push({ ...t, date: dateKey, isMit: false });
+            }
+          }
+        }
+        scheduledTasks.sort(
+          (a, b) => b.date.localeCompare(a.date) || Number(b.isMit) - Number(a.isMit),
+        );
+        resultData.scheduledTasks = scheduledTasks.slice(0, 50);
+      }
+
+      out = { ok: true, rev: ws.rev, data: resultData };
+      break;
+    }
+
+    case 'add': {
+      const text = positionals.slice(1).join(' ').trim();
+      if (!text) throw new Error('用法: open-one.mjs add <自然语言任务文本>');
+      const payload = {
+        text,
+        source: 'skill',
+        actor,
+      };
+      if (typeof flags.tag === 'string') payload.defaultTag = flags.tag;
+      if (typeof flags.date === 'string') payload.targetDate = flags.date;
+      if (typeof flags['reference-date'] === 'string' && flags['reference-date'].trim()) {
+        payload.referenceDate = flags['reference-date'].trim();
+      }
+      if (flags.mit === true) payload.asMit = true;
+      if (typeof flags.kind === 'string') payload.libraryKind = flags.kind;
+      if (idempotencyKey) payload.clientRequestId = idempotencyKey;
+
+      out = await apiRequest('/api/tasks/quick-add', {
+        method: 'POST',
+        body: payload,
+        idempotencyKey,
+      });
+      break;
+    }
+
+    case 'update': {
+      const taskId = positionals[1];
+      if (!taskId) throw new Error('用法: open-one.mjs update <taskId> [选项]');
+      if (flags.done === true && flags.undone === true) {
+        throw new Error('不能同时传入 --done 与 --undone');
+      }
+      const payload = { source: 'skill', actor };
+      let hasChange = false;
+      if (typeof flags.title === 'string') {
+        payload.title = flags.title;
+        hasChange = true;
+      }
+      if (typeof flags.tag === 'string') {
+        payload.tag = flags.tag;
+        hasChange = true;
+      }
+      if (typeof flags.duration === 'string') {
+        payload.duration = flags.duration;
+        hasChange = true;
+      }
+      if (typeof flags['time-type'] === 'string') {
+        payload.timeType = flags['time-type'];
+        hasChange = true;
+      }
+      if (typeof flags['time-label'] === 'string') {
+        payload.timeLabel = flags['time-label'];
+        hasChange = true;
+      }
+      if (typeof flags.date === 'string') {
+        payload.date = flags.date === 'null' || flags.date === '' ? null : flags.date;
+        hasChange = true;
+      }
+      if (typeof flags.kind === 'string') {
+        payload.libraryKind = flags.kind === 'null' || flags.kind === '' ? null : flags.kind;
+        hasChange = true;
+      }
+      if (flags.done === true) {
+        payload.completed = true;
+        hasChange = true;
+      }
+      if (flags.undone === true) {
+        payload.completed = false;
+        hasChange = true;
+      }
+      if (!hasChange) {
+        throw new Error('update 至少需要提供一个更新字段（如 --title、--done、--date、--tag）');
+      }
+
+      out = await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'delete': {
+      const taskId = positionals[1];
+      if (!taskId) throw new Error('用法: open-one.mjs delete <taskId>');
+      const q = `?source=skill&actor=${encodeURIComponent(actor)}`;
+      out = await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}${q}`, {
+        method: 'DELETE',
+      });
+      break;
+    }
+
+    case 'import-library': {
+      const itemId = positionals[1];
+      if (!itemId) {
+        throw new Error('用法: open-one.mjs import-library <itemId> [--date YYYY-MM-DD] [--mit]');
+      }
+      const payload = {
+        asMit: flags.mit === true,
+        source: 'skill',
+        actor,
+      };
+      if (typeof flags.date === 'string' && flags.date.trim()) {
+        payload.targetDate = flags.date.trim();
+      }
+      out = await apiRequest(`/api/library/${encodeURIComponent(itemId)}/import`, {
+        method: 'POST',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'promote-mit': {
+      const taskId = positionals[1];
+      if (!taskId) throw new Error('用法: open-one.mjs promote-mit <taskId> [--date YYYY-MM-DD]');
+      const payload = { source: 'skill', actor };
+      if (typeof flags.date === 'string' && flags.date) payload.targetDate = flags.date;
+      out = await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/promote-mit`, {
+        method: 'POST',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'clear-mit': {
+      const targetDate = await resolveTargetDate(flags.date);
+      const q = `?source=skill&actor=${encodeURIComponent(actor)}`;
+      out = await apiRequest(`/api/days/${encodeURIComponent(targetDate)}/mit${q}`, {
+        method: 'DELETE',
+      });
+      break;
+    }
+
+    case 'add-subtask': {
+      const taskId = positionals[1];
+      const title = positionals.slice(2).join(' ').trim();
+      if (!taskId || !title) throw new Error('用法: open-one.mjs add-subtask <taskId> <子任务标题>');
+      out = await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/subtasks`, {
+        method: 'POST',
+        body: { title, source: 'skill', actor },
+      });
+      break;
+    }
+
+    case 'update-subtask': {
+      const subtaskId = positionals[1];
+      if (!subtaskId) {
+        throw new Error('用法: open-one.mjs update-subtask <subtaskId> [--title <标题>] [--done|--undone]');
+      }
+      if (flags.done === true && flags.undone === true) {
+        throw new Error('不能同时传入 --done 与 --undone');
+      }
+      const payload = { source: 'skill', actor };
+      if (typeof flags.title === 'string') payload.title = flags.title;
+      if (flags.done === true) payload.done = true;
+      if (flags.undone === true) payload.done = false;
+      if (payload.title === undefined && payload.done === undefined) {
+        throw new Error('update-subtask 至少需要传入 --title、--done 或 --undone 之一');
+      }
+      out = await apiRequest(`/api/subtasks/${encodeURIComponent(subtaskId)}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'delete-subtask': {
+      const subtaskId = positionals[1];
+      if (!subtaskId) throw new Error('用法: open-one.mjs delete-subtask <subtaskId>');
+      const q = `?source=skill&actor=${encodeURIComponent(actor)}`;
+      out = await apiRequest(`/api/subtasks/${encodeURIComponent(subtaskId)}${q}`, {
+        method: 'DELETE',
+      });
+      break;
+    }
+
+    case 'plan': {
+      const rawJson =
+        typeof flags.file === 'string'
+          ? fs.readFileSync(flags.file, 'utf8')
+          : await readStdinText();
+      if (!rawJson) {
+        throw new Error('用法: 通过 --file <json路径> 或 stdin 传入当日规划 JSON');
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch (err) {
+        throw new Error(`规划 JSON 格式无效：${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('规划 JSON 必须为对象（支持 mit 与 tasks 字段）');
+      }
+      const targetDate = await resolveTargetDate(flags.date || parsed.date);
+      const payload = {
+        ...parsed,
+        source: parsed.source || 'skill',
+        actor: parsed.actor || actor,
+        ...(flags.replace === true ? { replaceExisting: true } : {}),
+        ...(idempotencyKey ? { clientRequestId: idempotencyKey } : {}),
+      };
+      delete payload.date;
+
+      out = await apiRequest(`/api/days/${encodeURIComponent(targetDate)}/plan`, {
+        method: 'POST',
+        body: payload,
+        idempotencyKey,
+      });
+      break;
+    }
+
+    case 'summary': {
+      const targetDate = await resolveTargetDate(flags.date);
+      const payload = {
+        source: 'skill',
+        actor,
+        saved: flags.draft === true ? false : true,
+      };
+      if (typeof flags.mood === 'string') payload.mood = flags.mood;
+      if (typeof flags.highlight === 'string') payload.highlight = flags.highlight;
+      if (typeof flags['tomorrow-tip'] === 'string') payload.tomorrowTip = flags['tomorrow-tip'];
+      if (typeof flags.note === 'string') payload.note = flags.note;
+
+      out = await apiRequest(`/api/days/${encodeURIComponent(targetDate)}/summary`, {
+        method: 'PUT',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'activity': {
+      const limit = typeof flags.limit === 'string' ? Number(flags.limit) : 20;
+      const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(200, Math.round(limit)) : 20;
+      out = await apiRequest(`/api/activity?limit=${safeLimit}`);
+      break;
+    }
+
+    default:
+      throw new Error(`未知子命令 "${cmd}"，运行 open-one.mjs --help 查看用法`);
+  }
+
+  console.log(JSON.stringify(out, null, 2));
+}
+
+main().catch((err) => {
+  const errorPayload = {
+    ok: false,
+    error: {
+      code: err?.code || 'CLI_ERROR',
+      message: err instanceof Error ? err.message : String(err),
+      ...(err?.status ? { status: err.status } : {}),
+      ...(err?.details ? { details: err.details } : {}),
+    },
+  };
+  console.error(JSON.stringify(errorPayload, null, 2));
+  process.exit(1);
+});
