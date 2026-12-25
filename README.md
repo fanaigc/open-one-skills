@@ -1,6 +1,6 @@
 # open-one-skills
 
-Agent skills for **晨汐日课 (open-one)** — a Bot-first personal focus board & rhythm hub.
+Agent skills for **晨汐日课 (open-one)** — a Bot-first personal focus board, daily habit tracker & rhythm hub.
 
 All skills operate strictly over the `open-one` HTTP REST API (or optional Streamable HTTP MCP endpoint) with zero third-party npm dependencies.
 
@@ -10,9 +10,9 @@ All skills operate strictly over the `open-one` HTTP REST API (or optional Strea
 | --- | --- | --- |
 | `open-one-focus` | [`skills/open-one-focus/SKILL.md`](skills/open-one-focus/SKILL.md) + [`scripts/open-one.mjs`](skills/open-one-focus/scripts/open-one.mjs) | Node.js `>= 22.0.0` (zero dependencies) |
 
-## Quick Install
+## Quick Install / Upgrade
 
-Install globally into your AI agent / CLI skills directory via [`skills`](https://github.com/vercel-labs/skills):
+Install or refresh globally into your AI agent / CLI skills directory via [`skills`](https://github.com/vercel-labs/skills):
 
 ```bash
 npx skills add fanaigc/open-one-skills --skill open-one-focus -g
@@ -22,6 +22,7 @@ Or clone directly into any `agentskills.io`-compatible skills directory (for exa
 
 ```bash
 git clone https://github.com/fanaigc/open-one-skills.git /tmp/open-one-skills
+rm -rf ~/.agents/skills/open-one-focus
 cp -R /tmp/open-one-skills/skills/open-one-focus ~/.agents/skills/open-one-focus
 rm -rf /tmp/open-one-skills
 ```
@@ -35,7 +36,7 @@ Point the skill to your running `open-one` server using **either** environment v
 ```bash
 export OPEN_ONE_API_URL="http://<YOUR_SERVER_HOST>:3001"
 # Optional: set only if your server enables Bearer token auth.
-# For daily AI assistants, prefer a restricted safe-write token (blocks physical deletes & replaceExisting).
+# For daily AI assistants, prefer a restricted safe-write token (blocks physical deletes, replaceExisting & force backfill).
 export OPEN_ONE_API_TOKEN=""
 ```
 
@@ -59,15 +60,17 @@ Run from the installed `open-one-focus` directory:
 ```bash
 node scripts/open-one.mjs doctor
 node scripts/open-one.mjs today
+node scripts/open-one.mjs habits
 ```
 
-## Supported CLI Commands (18)
+## Supported CLI Commands (22)
 
 | Category | Commands |
 | --- | --- |
 | Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `library`, `activity` |
-| Task & MIT Management | `add`, `update`, `delete`, `promote-mit`, `clear-mit`, `plan` |
+| Task & MIT Management | `add` (with `--duration-minutes`, `--subtask`, `--note`), `update` (with `--note`), `delete`, `promote-mit`, `clear-mit`, `plan` |
 | Library & Subtasks | `import-library`, `add-subtask`, `update-subtask`, `delete-subtask` |
+| Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update`, `checkin` (supports `--undo`, `--backfill`, `--force`, `--note`, `--idempotency-key`) |
 | Daily Reflection | `summary` (supports `--draft`) |
 
 Run `node scripts/open-one.mjs --help` for full options and examples.
@@ -76,7 +79,7 @@ Run `node scripts/open-one.mjs --help` for full options and examples.
 
 If your agent host natively supports Streamable HTTP MCP, you can also attach:
 
-- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, 10 tools)
+- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, 12 tools including `manage_habit` & `checkin_habit`)
 - Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
 
 ## License

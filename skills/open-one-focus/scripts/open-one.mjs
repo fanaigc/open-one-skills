@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.2.0';
+const CLI_VERSION = '0.3.0';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -22,7 +22,15 @@ const BOOLEAN_FLAGS = new Set([
   'replace',
   'draft',
   'include-scheduled',
+  'all',
+  'archive',
+  'unarchive',
+  'undo',
+  'backfill',
+  'force',
 ]);
+
+const MULTI_FLAGS = new Set(['subtask']);
 
 function parseEnvFile(filePath, allowedKeys, allowToken) {
   if (!filePath || !fs.existsSync(filePath)) return false;
@@ -134,6 +142,8 @@ function parseArgs(argv) {
       const val = stripped.slice(eqIdx + 1);
       if (BOOLEAN_FLAGS.has(key)) {
         flags[key] = val !== 'false' && val !== '0';
+      } else if (MULTI_FLAGS.has(key)) {
+        flags[key] = Array.isArray(flags[key]) ? [...flags[key], val] : [val];
       } else {
         flags[key] = val;
       }
@@ -145,7 +155,11 @@ function parseArgs(argv) {
     }
     const next = argv[i + 1];
     if (next !== undefined && !next.startsWith('--')) {
-      flags[stripped] = next;
+      if (MULTI_FLAGS.has(stripped)) {
+        flags[stripped] = Array.isArray(flags[stripped]) ? [...flags[stripped], next] : [next];
+      } else {
+        flags[stripped] = next;
+      }
       i += 1;
     } else {
       flags[stripped] = true;
@@ -234,8 +248,8 @@ function printHelp() {
   open-one.mjs week [--start YYYY-MM-DD]
   open-one.mjs calendar [--month YYYY-MM] [--year YYYY --month M]
   open-one.mjs library [--kind all|inbox|template] [--query <关键词>] [--include-scheduled]
-  open-one.mjs add <自然语言文本> [--date YYYY-MM-DD|""] [--reference-date YYYY-MM-DD] [--tag #标签] [--mit] [--kind inbox|template] [--actor <名>] [--idempotency-key <键>]
-  open-one.mjs update <taskId> [--title <标题>] [--done|--undone] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--actor <名>]
+  open-one.mjs add <自然语言文本> [--date YYYY-MM-DD|""] [--reference-date YYYY-MM-DD] [--tag #标签] [--duration 30m] [--duration-minutes 30] [--note <备注>] [--subtask <步骤>] [--mit] [--kind inbox|template] [--actor <名>] [--idempotency-key <键>]
+  open-one.mjs update <taskId> [--title <标题>] [--done|--undone] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--note <备注>] [--actor <名>]
   open-one.mjs delete <taskId> [--actor <名>]
   open-one.mjs import-library <itemId> [--date YYYY-MM-DD] [--mit] [--actor <名>]
   open-one.mjs promote-mit <taskId> [--date YYYY-MM-DD] [--actor <名>]
@@ -245,6 +259,10 @@ function printHelp() {
   open-one.mjs delete-subtask <subtaskId> [--actor <名>]
   open-one.mjs plan [--date YYYY-MM-DD] [--file <json路径>] [--replace] [--actor <名>] [--idempotency-key <键>]
   open-one.mjs summary [--date YYYY-MM-DD] [--mood 心流专注|平稳推进|略感疲惫|需要休息] [--highlight <高光>] [--tomorrow-tip <微调>] [--note <正文>] [--draft] [--actor <名>]
+  open-one.mjs habits [--all] [--date YYYY-MM-DD]
+  open-one.mjs habit-add <习惯名称> [--tag #健康习惯] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--backfill-limit 1] [--actor <名>]
+  open-one.mjs habit-update <habitId> [--title <名称>] [--tag #标签] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--backfill-limit N] [--archive|--unarchive] [--actor <名>]
+  open-one.mjs checkin <habitId或名称> [--date YYYY-MM-DD] [--undo] [--backfill] [--force] [--note <备注>] [--actor <名>] [--idempotency-key <键>]
   open-one.mjs activity [--limit 20]`);
 }
 
@@ -417,6 +435,18 @@ async function main() {
         actor,
       };
       if (typeof flags.tag === 'string') payload.defaultTag = flags.tag;
+      if (typeof flags.duration === 'string') payload.duration = flags.duration;
+      if (typeof flags['duration-minutes'] === 'string') {
+        const mins = Number(flags['duration-minutes']);
+        if (!Number.isInteger(mins) || mins < 1 || mins > 1440) {
+          throw new Error('--duration-minutes 必须为 1-1440 的整数');
+        }
+        payload.durationMinutes = mins;
+      }
+      if (typeof flags.note === 'string') payload.note = flags.note;
+      if (Array.isArray(flags.subtask) && flags.subtask.length > 0) {
+        payload.subtasks = flags.subtask.map((s) => String(s).trim()).filter(Boolean);
+      }
       if (typeof flags.date === 'string') payload.targetDate = flags.date;
       if (typeof flags['reference-date'] === 'string' && flags['reference-date'].trim()) {
         payload.referenceDate = flags['reference-date'].trim();
@@ -459,6 +489,10 @@ async function main() {
       }
       if (typeof flags['time-label'] === 'string') {
         payload.timeLabel = flags['time-label'];
+        hasChange = true;
+      }
+      if (typeof flags.note === 'string') {
+        payload.note = flags.note;
         hasChange = true;
       }
       if (typeof flags.date === 'string') {
@@ -632,6 +666,112 @@ async function main() {
       out = await apiRequest(`/api/days/${encodeURIComponent(targetDate)}/summary`, {
         method: 'PUT',
         body: payload,
+      });
+      break;
+    }
+
+    case 'habits': {
+      const qs = new URLSearchParams();
+      if (flags.all === true) qs.set('includeArchived', 'true');
+      if (typeof flags.date === 'string' && flags.date.trim()) qs.set('date', flags.date.trim());
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      out = await apiRequest(`/api/habits${suffix}`);
+      break;
+    }
+
+    case 'habit-add': {
+      const title = positionals.slice(1).join(' ').trim();
+      if (!title) throw new Error('用法: open-one.mjs habit-add <习惯名称> [--tag #健康习惯] [--reminder 12:00]');
+      const payload = { title, source: 'skill', actor };
+      if (typeof flags.tag === 'string') payload.tag = flags.tag;
+      if (typeof flags.period === 'string') payload.targetPeriod = flags.period;
+      if (typeof flags.reminder === 'string') payload.reminderTime = flags.reminder;
+      if (typeof flags['backfill-limit'] === 'string') {
+        const lim = Number(flags['backfill-limit']);
+        if (!Number.isInteger(lim) || lim < 0 || lim > 31) {
+          throw new Error('--backfill-limit 必须为 0-31 的整数');
+        }
+        payload.monthlyBackfillLimit = lim;
+      }
+      out = await apiRequest('/api/habits', {
+        method: 'POST',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'habit-update': {
+      const habitId = positionals[1];
+      if (!habitId) throw new Error('用法: open-one.mjs habit-update <habitId> [选项]');
+      if (flags.archive === true && flags.unarchive === true) {
+        throw new Error('不能同时传入 --archive 与 --unarchive');
+      }
+      const payload = { source: 'skill', actor };
+      let hasChange = false;
+      if (typeof flags.title === 'string') {
+        payload.title = flags.title;
+        hasChange = true;
+      }
+      if (typeof flags.tag === 'string') {
+        payload.tag = flags.tag;
+        hasChange = true;
+      }
+      if (typeof flags.period === 'string') {
+        payload.targetPeriod = flags.period;
+        hasChange = true;
+      }
+      if (typeof flags.reminder === 'string') {
+        payload.reminderTime = flags.reminder;
+        hasChange = true;
+      }
+      if (typeof flags['backfill-limit'] === 'string') {
+        const lim = Number(flags['backfill-limit']);
+        if (!Number.isInteger(lim) || lim < 0 || lim > 31) {
+          throw new Error('--backfill-limit 必须为 0-31 的整数');
+        }
+        payload.monthlyBackfillLimit = lim;
+        hasChange = true;
+      }
+      if (flags.archive === true) {
+        payload.archived = true;
+        hasChange = true;
+      }
+      if (flags.unarchive === true) {
+        payload.archived = false;
+        hasChange = true;
+      }
+      if (!hasChange) {
+        throw new Error('habit-update 至少需要提供一个更新字段（如 --title、--reminder、--archive）');
+      }
+      out = await apiRequest(`/api/habits/${encodeURIComponent(habitId)}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'checkin': {
+      const target = positionals.slice(1).join(' ').trim();
+      if (!target) {
+        throw new Error('用法: open-one.mjs checkin <habitId或习惯名称> [--date YYYY-MM-DD] [--undo] [--note <备注>]');
+      }
+      const isHabitId = target.startsWith('hab_');
+      const payload = {
+        ...(isHabitId ? { habitId: target } : { title: target }),
+        done: flags.undo === true ? false : true,
+        source: 'skill',
+        actor,
+      };
+      if (typeof flags.date === 'string' && flags.date.trim()) payload.date = flags.date.trim();
+      if (flags.backfill === true) payload.isBackfill = true;
+      if (flags.force === true) payload.force = true;
+      if (typeof flags.note === 'string') payload.note = flags.note;
+      if (idempotencyKey) payload.clientRequestId = idempotencyKey;
+
+      out = await apiRequest('/api/habits/checkin', {
+        method: 'POST',
+        body: payload,
+        idempotencyKey,
       });
       break;
     }

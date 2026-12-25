@@ -1,6 +1,6 @@
 ---
 name: open-one-focus
-description: Operate the 晨汐日课 (open-one) personal focus board via its zero-dependency Node 22+ REST CLI or Streamable HTTP MCP endpoint. Use when reading today/week/month context, quick-adding tasks with idempotency keys, importing library items, managing subtasks, updating or rescheduling tasks, planning a day, or guiding a confirmed evening shutdown and reflection.
+description: Operate the 晨汐日课 (open-one) personal focus board and daily habit tracker via its zero-dependency Node 22+ REST CLI or Streamable HTTP MCP endpoint. Use when reading today/week/month context, managing daily habits and check-ins, quick-adding tasks with idempotency keys, importing library items, managing subtasks, updating or rescheduling tasks, planning a day, or guiding a confirmed evening shutdown and reflection.
 license: MIT
 compatibility: Node.js >= 22 (zero external npm dependencies)
 ---
@@ -16,13 +16,14 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
    - 任何规划、改期或复盘前先读取目标日上下文（`today`）。
    - `add` 返回体不含所属日期与 MIT 标记，写入后须回读目标日或任务库核对落位。
 3. **每个逻辑动作使用唯一幂等键**：
-   - 调用 `add` 或 `plan` 时**始终传入唯一且稳定的 `--idempotency-key` / `clientRequestId`**；
+   - 调用 `add`、`plan` 或 `checkin` 时**始终传入唯一且稳定的 `--idempotency-key` / `clientRequestId`**；
    - 超时重试必须复用**相同的键、相同的目标日期和相同的载荷**；新意图必须换新键；
-   - `update`、`import-library`、`add-subtask`、`update-subtask`、`delete-subtask`、`summary` 无全局幂等键保护，超时不确定是否落库时**先回读再决定是否补做**，严禁盲目重试。
-4. **高危删除与替换必须先确认**：
+   - `update`、`import-library`、`add-subtask`、`update-subtask`、`delete-subtask`、`habit-add`、`habit-update`、`summary` 无全局幂等键保护，超时不确定是否落库时**先回读再决定是否补做**，严禁盲目重试。
+4. **高危删除、替换与越额补签必须先确认**：
    - `delete` 会物理删除任务并级联删除子任务，`delete-subtask` 会物理删除单条子任务（均仅 `full` 凭据可用）；
    - `plan --replace`（或 JSON 内 `replaceExisting: true`）会**物理删除目标日全部未完成任务（含未完成 MIT）及子任务**；
-   - 默认只追加（不传 `--replace`）。凡涉及删除或替换，必须先向用户列出将被删除的清单并取得明确同意。
+   - `checkin --force`（跳过习惯每自然月补签上限，专用于一次性迁入历史记录）仅 `full` 凭据可用；日常补签须遵守习惯的 `monthlyBackfillLimit`，且禁止对未来日期打卡；
+   - 默认只追加（不传 `--replace`）。凡涉及删除、替换或越额补签，必须先向用户说明清单并取得明确同意。
 5. **保护用户原有复盘手记（确认式晚间收口）**：
    - 严禁自动帮用户勾选完成任务、擅自改期、清空 MIT 或猜测心情；
    - 写入每日总结前，先读取目标日已有的 `highlight` 与 `note`，在对话中拟稿并展示差异，经用户明确确认后再写入（未确认前可用 `--draft`）；保存时显式保留已有非空内容并写后回读。
@@ -34,8 +35,10 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
 - **MIT（今日要事）**：每日最多 1 条，必须有明确日期（无日期任务不能设为 MIT）。`clear-mit` 会将 MIT **降级**为普通待办，不删除任务与子任务。
 - **日期参数区分**：`add` 不传 `--date` 时按文本解析日期或默认今日；`--date ""` 存入任务库（默认 `inbox`）；`update --date null` 退回任务库（可配合 `--kind inbox|template`）。
 - **任务库（`inbox` vs `template`）**：使用 `import-library <itemId>` 导入某日——`inbox` 为**原子移动**（原条目从收集箱消失，子任务跟随），`template` 为**克隆**（保留原模板）；不要把“按标题复制新建”误报为“已从收集箱移入今日”。
+- **每日打卡（Habits）**：习惯独立建表（不混入任务表）；「每日重点」由当日 `MIT.completed` 自动派生为 `mitStreak`，无需手动建习惯。`today` / `week` / `calendar` 均会一并返回习惯状态与提醒时刻（`reminderTime`）；按名称打卡若命中多个活跃习惯会返回 `409 CONFLICT` 并列出候选 ID，请向用户确认后改传 `habitId`。
 - **常用枚举**：
   - `--time-type`：`scheduled`（指定时段）| `deadline`（截止时间）| `flexible`（随时可做）
+  - `--period`（习惯期望时段）：`morning` | `afternoon` | `evening` | `any`
   - `--mood`：`心流专注` | `平稳推进` | `略感疲惫` | `需要休息` | `""`
   - `plan` JSON 结构：`{ "mit": { "title": "...", "tag": "#深度成长", "duration": "60m", "timeType": "scheduled", "timeLabel": "09:30 - 11:00", "subtasks": ["..."] }, "tasks": [ ... ] }`（`mit` 省略则保留原 MIT，`mit: null` 则降级原 MIT）。
 - **自省真相源**：完整命令帮助见 `node scripts/open-one.mjs --help`；REST OpenAPI 见 `GET /api/openapi.json`；MCP 工具见 `POST /mcp` 的 `tools/list`。
@@ -66,9 +69,9 @@ node scripts/open-one.mjs week
 node scripts/open-one.mjs calendar --month "2026-12"
 node scripts/open-one.mjs library --kind inbox --query "$KEYWORD"
 
-# 2. 自然语言快记（务必传唯一幂等键，值全部加引号）
+# 2. 自然语言快记（务必传唯一幂等键；支持 --duration-minutes、--subtask、--note）
 REQ_KEY="add-$(date +%Y%m%d%H%M%S)-01"
-node scripts/open-one.mjs add "明天 14:00-15:00 产品评审 #深度成长" --idempotency-key "$REQ_KEY"
+node scripts/open-one.mjs add "明天 14:00-15:00 产品评审 #深度成长" --duration-minutes 60 --subtask "整理议程" --note "对齐核心里程碑" --idempotency-key "$REQ_KEY"
 
 # 无日期存入收集箱（同样带唯一幂等键）
 INBOX_KEY="inbox-$(date +%Y%m%d%H%M%S)-01"
@@ -96,7 +99,14 @@ node scripts/open-one.mjs summary \
   --note "$PRESERVED_OR_UPDATED_NOTE" \
   --tomorrow-tip "$TOMORROW_TIP"
 
-# 6. 核对审计日志
+# 6. 每日打卡（新建习惯、按名/ID 打卡、历史补签、撤销）
+node scripts/open-one.mjs habits
+node scripts/open-one.mjs habit-add "健身操" --tag "#健康习惯" --reminder "12:00" --backfill-limit 1
+node scripts/open-one.mjs checkin "健身操" --idempotency-key "chk-20261226-01"
+node scripts/open-one.mjs checkin "健身操" --date "2026-12-25" --backfill --note "补录昨日"
+node scripts/open-one.mjs checkin "健身操" --undo
+
+# 7. 核对审计日志
 node scripts/open-one.mjs activity --limit 10
 ```
 
