@@ -35,6 +35,10 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
 ## 领域语义与枚举速查
 
 - **MIT（今日要事）**：每日最多 1 条，必须有明确日期（无日期任务不能设为 MIT）。`clear-mit` 会将 MIT **降级**为普通待办，不删除任务与子任务。
+- **任务三种终态区分（完成 / 放弃 / 删除）**：
+  - **完成**（`--done` / `status: "completed"`）：正常履约计入完成率、专注时长与连续天数。
+  - **放弃**（`--abandon` / `status: "abandoned"`）：原计划主动取消或不做了，**可逆且 `write`+ 凭据即可调用**。放弃后保留任务与历史供复盘（出现在 `grouped.abandoned` 与 `progress.abandonedTasks`），同时自动踢出逾期列表、取消所有待发提醒、**不计入完成率分母**；**放弃今日 MIT 会自动移出要事位**（`isMit` 置为 `false`）腾空等待重新设定要事。随时可用 `--reopen` / `status: "pending"` 恢复为待办（将已放弃任务 `promote-mit` 也会自动恢复为待办）。
+  - **物理删除**（`delete`）：仅用于录入误操作/重复项，不可逆且仅 `full` 凭据可用；当用户说“不做了 / 算了 / 取消了”时，优先用 **`update <taskId> --abandon`**（或 MCP `update_task({ status: "abandoned" })`）而非物理删除。
 - **日期参数区分**：`add` 不传 `--date` 时按文本解析日期或默认今日；`--date ""` 存入任务库（默认 `inbox`）；`update --date null` 退回任务库（可配合 `--kind inbox|template`）。
 - **任务库（`inbox` vs `template`）**：使用 `import-library <itemId>` 导入某日——`inbox` 为**原子移动**（原条目从收集箱消失，子任务跟随），`template` 为**克隆**（保留原模板）；不要把“按标题复制新建”误报为“已从收集箱移入今日”。
 - **三套连续天数口径（严禁混用）**：
@@ -51,7 +55,7 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
   - **早报尊重 Webhook 分工，绝不双重催办**：读取 `today` 返回的 `reminderChannel` 与 `upcomingAnniversaries[].willWebhookRemindToday`——当 `reminderChannel.active === true` 且对应项已由 Webhook 接管（`willWebhookRemindToday === true`）时，早报不要重复逐条报时或催办；仅当未被 Webhook 接管且 `reminderHitToday === true` 时在早报主动播报并结合 `note` 线索给建议；若 `reminderChannel.terminalFailedCount > 0`，在摘要末尾加一行通道投递异常提示即可。
   - **严格区分「历法纠错」与「公农历同日换算」**：用户说“填成了公历，其实是农历 X 月 X 日”时保留月日数字只改 `calendarType: "lunar"`；用户说“只知道身份证公历生日，想按农历过”时，先用 `anniversary-preview` 查 `originLunar` 再保存，绝不凭印象盲转。
   - **不胡编年份 & 保护旧线索**：用户未提年份时 `year` 留空（不传 `--year`）；事后补充礼物记录时先读原 `note` 再追加，不覆盖旧内容。
-  - **微信延后/静音闭环**：当用户回复“15 分钟后再提醒我”或“这个别再提醒了”时，直接调用 `update <taskId> --snooze-until "YYYY-MM-DD HH:mm"` / `--mute-reminder`（或 MCP `update_task`），并支持用 `upcoming` 查看未来预计发送的提醒计划（如用户问“今天几点会提醒我什么”）。
+  - **单任务多提醒与延后不覆盖闭环**：任务自带的自动提醒（日程前 10m / 截止前 60m）与额外提醒节点（`task_reminders`）并行共存、互不遮挡。当用户回复“过 20 分钟再提醒我一下”时，直接用 `remind-add <taskId> "YYYY-MM-DD HH:mm" --snooze` 或 `update <taskId> --snooze-until "YYYY-MM-DD HH:mm"`（MCP `update_task({ addReminder: { remindAt, kind: "snooze" } })` 或 `snoozedUntil`）追加一条延后节点，不会吞掉原定截止提醒；支持单任务挂多条提醒（最多 10 条待发）、随时 `remind-remove` 取消单条，并可用 `upcoming` 查看未来预计发送的提醒计划。
 - **常用枚举**：
   - `--time-type`：`scheduled`（指定时段）| `deadline`（截止时间）| `flexible`（随时可做）
   - `--period`（习惯期望时段）：`morning` | `afternoon` | `evening` | `any`
@@ -95,8 +99,10 @@ node scripts/open-one.mjs add "明天 14:00-15:00 产品评审 #深度成长" --
 INBOX_KEY="inbox-$(date +%Y%m%d%H%M%S)-01"
 node scripts/open-one.mjs add "整理年度相册 #生活琐事" --date "" --kind inbox --idempotency-key "$INBOX_KEY"
 
-# 3. 更新任务、改期、任务库导入、管理子任务、晋升/降级 MIT
+# 3. 更新任务（完成/放弃/恢复）、改期、任务库导入、管理子任务、晋升/降级 MIT
 node scripts/open-one.mjs update "$TASK_ID" --done
+node scripts/open-one.mjs update "$TASK_ID" --abandon
+node scripts/open-one.mjs update "$TASK_ID" --reopen
 node scripts/open-one.mjs update "$TASK_ID" --date "$NEXT_DATE" --time-type flexible --time-label ""
 node scripts/open-one.mjs import-library "$LIB_ITEM_ID" --date "$TARGET_DATE"
 node scripts/open-one.mjs add-subtask "$TASK_ID" "确认评审议程"
@@ -140,8 +146,10 @@ node scripts/open-one.mjs tag-rename "#旧标签" "#新标签"
 node scripts/open-one.mjs tag-delete "#旧标签"
 node scripts/open-one.mjs tag-delete "#旧标签" --replace-with "#兜底标签"
 
-# 9. 未来提醒计划预览、单条任务提醒覆写 / 延后（snooze）与习惯多槽位提醒
+# 9. 未来提醒计划预览、单任务多提醒 / 延后（不覆盖原提醒）与习惯多槽位提醒
 node scripts/open-one.mjs upcoming --hours 24 --limit 10
+node scripts/open-one.mjs remind-add "$TASK_ID" "2026-12-26 20:40" --snooze --label "再确认一下"
+node scripts/open-one.mjs remind-remove "$TASK_ID" "$REMINDER_ID"
 node scripts/open-one.mjs update "$TASK_ID" --snooze-until "2026-12-26 15:30"
 node scripts/open-one.mjs update "$TASK_ID" --mute-reminder
 node scripts/open-one.mjs habit-update "$HABIT_ID" --reminder-slots "09:00,11:00,12:00"
@@ -156,7 +164,7 @@ node scripts/open-one.mjs activity --limit 10
 2. **随时快记**：口语化任务直接用 `add` + 唯一幂等键交给后端解析日期与时刻；无日期灵感传 `--date "" --kind inbox` → 回读核对。
 3. **确认式晚间收口（Daily Shutdown）**：
    - 运行 `today` 读取当日完成项、未完成项及现有 `summary.highlight` / `summary.note`；
-   - 在对话中列出未完成项请用户逐项拍板（顺延明天 / 退回收集箱 / 保留不动），并给出总结草稿与差异对比；
+   - 在对话中列出未完成项请用户逐项拍板（顺延明天 / 放弃不再做 / 退回收集箱 / 保留不动），并给出总结草稿与差异对比；
    - 仅按用户明确指令执行更新，保存总结时显式传全 `highlight` 与 `note` 防止覆盖长手记；
    - 若发现期间数据已变化，先停止写入并向用户汇报最新状态，完成后回读确认。
 4. **周报与月度复盘**：运行 `week` 获取 7 天完成率、MIT 达成天数、标签专注时长与每日手记（或运行 `calendar` 看整月节律），输出结构化复盘。

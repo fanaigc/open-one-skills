@@ -64,12 +64,12 @@ node scripts/open-one.mjs upcoming --hours 24
 node scripts/open-one.mjs search "关键词"
 ```
 
-## Supported CLI Commands (32)
+## Supported CLI Commands (34)
 
 | Category | Commands |
 | --- | --- |
 | Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `library` (`--include-scheduled`), `search` (cross-domain search), `upcoming` (next reminder plan preview), `activity` |
-| Task & MIT Management | `add` (`--duration-minutes`, `--subtask`, `--note`, `--remind-at`, `--mute-reminder`), `update` (`--note`, `--remind-at`, `--snooze-until`, `--mute-reminder`), `delete`, `promote-mit`, `clear-mit`, `plan` |
+| Task, Abandon & MIT Management | `add` (`--duration-minutes`, `--subtask`, `--note`, `--remind-at`, `--mute-reminder`), `update` (`--done`, `--undone`, `--abandon`, `--reopen`, `--note`, `--remind-at`, `--snooze-until`, `--add-reminder`, `--remove-reminder`, `--mute-reminder`), `remind-add` (`--snooze`, `--label`), `remind-remove`, `delete`, `promote-mit`, `clear-mit`, `plan` |
 | Library & Subtasks | `import-library`, `add-subtask`, `update-subtask`, `delete-subtask` |
 | Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update` (`--reminder-slots`, `--mute-reminder`), `checkin` (`--undo`, `--force`, `--note`, `--idempotency-key`) |
 | Anniversaries (Solar / Lunar) | `anniversaries`, `anniversary-preview` (read-only solar/lunar conversion & next date), `anniversary-add`, `anniversary-update`, `anniversary-delete` |
@@ -83,7 +83,7 @@ Run `node scripts/open-one.mjs --help` for full options and examples.
 If your agent host natively supports Streamable HTTP MCP, you can also attach:
 
 - Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **15 tools**: 5 read-only including `search_all`, 10 write including `manage_habit`, `checkin_habit`, `manage_tag` & `manage_anniversary`)
-- Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (three distinct streak definitions, Webhook vs Bot morning digest dedupe, solar/lunar correction vs conversion, idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
+- Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (three task outcomes — completed / reversible abandoned with MIT auto-vacate / physical delete, separated multi-reminders & non-overwriting snooze, three distinct streak definitions, Webhook vs Bot morning digest dedupe, solar/lunar correction vs conversion, idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
 
 ## License
 

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.7.0';
+const CLI_VERSION = '0.9.0';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -19,6 +19,8 @@ const BOOLEAN_FLAGS = new Set([
   'mit',
   'done',
   'undone',
+  'abandon',
+  'reopen',
   'replace',
   'draft',
   'include-scheduled',
@@ -34,11 +36,12 @@ const BOOLEAN_FLAGS = new Set([
   'force',
   'leap',
   'once',
+  'snooze',
   'mute-reminder',
   'unmute-reminder',
 ]);
 
-const MULTI_FLAGS = new Set(['subtask']);
+const MULTI_FLAGS = new Set(['subtask', 'remove-reminder']);
 
 function parseEnvFile(filePath, allowedKeys, allowToken) {
   if (!filePath || !fs.existsSync(filePath)) return false;
@@ -258,7 +261,9 @@ function printHelp() {
   open-one.mjs library [--kind all|inbox|template] [--query <关键词>] [--include-scheduled]
   open-one.mjs search <关键词> [--types task,summary,habit_checkin,anniversary] [--limit 20] [--offset 0] [--include-drafts] [--include-archived]
   open-one.mjs add <自然语言文本> [--date YYYY-MM-DD|""] [--reference-date YYYY-MM-DD] [--tag #标签] [--duration 30m] [--duration-minutes 30] [--note <备注>] [--remind-at "YYYY-MM-DD HH:mm"] [--mute-reminder] [--subtask <步骤>] [--mit] [--kind inbox|template] [--actor <名>] [--idempotency-key <键>]
-  open-one.mjs update <taskId> [--title <标题>] [--done|--undone] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--note <备注>] [--remind-at "YYYY-MM-DD HH:mm"|""] [--snooze-until "YYYY-MM-DD HH:mm"|""] [--mute-reminder|--unmute-reminder] [--actor <名>]
+  open-one.mjs update <taskId> [--title <标题>] [--done|--undone|--abandon|--reopen] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--note <备注>] [--remind-at "YYYY-MM-DD HH:mm"|""] [--snooze-until "YYYY-MM-DD HH:mm"|""] [--add-reminder "YYYY-MM-DD HH:mm"] [--remove-reminder <remId>] [--mute-reminder|--unmute-reminder] [--actor <名>]
+  open-one.mjs remind-add <taskId> "YYYY-MM-DD HH:mm" [--snooze] [--label <说明>] [--actor <名>]
+  open-one.mjs remind-remove <taskId> <reminderId> [--actor <名>]
   open-one.mjs delete <taskId> [--actor <名>]
   open-one.mjs import-library <itemId> [--date YYYY-MM-DD] [--mit] [--actor <名>]
   open-one.mjs promote-mit <taskId> [--date YYYY-MM-DD] [--actor <名>]
@@ -518,8 +523,11 @@ async function main() {
     case 'update': {
       const taskId = positionals[1];
       if (!taskId) throw new Error('用法: open-one.mjs update <taskId> [选项]');
-      if (flags.done === true && flags.undone === true) {
-        throw new Error('不能同时传入 --done 与 --undone');
+      const statusFlagCount = [flags.done, flags.undone, flags.abandon, flags.reopen].filter(
+        (v) => v === true,
+      ).length;
+      if (statusFlagCount > 1) {
+        throw new Error('不能同时传入多个状态标志（--done / --undone / --abandon / --reopen 只能选其一）');
       }
       const payload = { source: 'skill', actor };
       let hasChange = false;
@@ -555,6 +563,22 @@ async function main() {
         payload.snoozedUntil = flags['snooze-until'] === 'null' ? null : flags['snooze-until'];
         hasChange = true;
       }
+      if (typeof flags['add-reminder'] === 'string' && flags['add-reminder'].trim()) {
+        payload.addReminder = {
+          remindAt: flags['add-reminder'].trim(),
+          kind: flags.snooze === true ? 'snooze' : 'custom',
+          ...(typeof flags.label === 'string' && flags.label.trim()
+            ? { label: flags.label.trim() }
+            : {}),
+        };
+        hasChange = true;
+      }
+      if (Array.isArray(flags['remove-reminder']) && flags['remove-reminder'].length > 0) {
+        payload.removeReminderIds = flags['remove-reminder']
+          .map((s) => String(s).trim())
+          .filter(Boolean);
+        hasChange = true;
+      }
       if (flags['mute-reminder'] === true && flags['unmute-reminder'] === true) {
         throw new Error('不能同时传入 --mute-reminder 与 --unmute-reminder');
       }
@@ -582,14 +606,60 @@ async function main() {
         payload.completed = false;
         hasChange = true;
       }
+      if (flags.abandon === true) {
+        payload.status = 'abandoned';
+        hasChange = true;
+      }
+      if (flags.reopen === true) {
+        payload.status = 'pending';
+        hasChange = true;
+      }
       if (!hasChange) {
-        throw new Error('update 至少需要提供一个更新字段（如 --title、--done、--date、--tag）');
+        throw new Error('update 至少需要提供一个更新字段（如 --title、--done、--abandon、--date、--tag）');
       }
 
       out = await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}`, {
         method: 'PATCH',
         body: payload,
       });
+      break;
+    }
+
+    case 'remind-add': {
+      const taskId = positionals[1];
+      const remindAt = positionals[2];
+      if (!taskId || !remindAt) {
+        throw new Error(
+          '用法: open-one.mjs remind-add <taskId> "YYYY-MM-DD HH:mm" [--snooze] [--label <说明>]',
+        );
+      }
+      const payload = {
+        remindAt: remindAt.trim(),
+        kind: flags.snooze === true ? 'snooze' : 'custom',
+        ...(typeof flags.label === 'string' && flags.label.trim()
+          ? { label: flags.label.trim() }
+          : {}),
+        source: 'skill',
+        actor,
+      };
+      out = await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/reminders`, {
+        method: 'POST',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'remind-remove': {
+      const taskId = positionals[1];
+      const reminderId = positionals[2];
+      if (!taskId || !reminderId) {
+        throw new Error('用法: open-one.mjs remind-remove <taskId> <reminderId>');
+      }
+      const q = `?source=skill&actor=${encodeURIComponent(actor)}`;
+      out = await apiRequest(
+        `/api/tasks/${encodeURIComponent(taskId)}/reminders/${encodeURIComponent(reminderId)}${q}`,
+        { method: 'DELETE' },
+      );
       break;
     }
 
