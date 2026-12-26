@@ -26,7 +26,7 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
    - `checkin --force`（跳过习惯每自然月补签上限，专用于一次性迁入历史记录）与调高 `monthlyBackfillLimit` 均仅 `full` 凭据可用；**日常补签超额时直接停止并告知用户，严禁自行调大 `monthlyBackfillLimit` 来绕过补签限制**；历史迁入经用户明确确认后，由 `full` 凭据逐日传 `--force`（每个日期使用独立幂等键），不改动长期额度；
    - 默认只追加（不传 `--replace`）。凡涉及删除、全局改标签、替换或越额补签，必须先向用户说明清单并取得明确同意。
 5. **保护用户原有复盘手记（确认式晚间收口）**：
-   - 严禁自动帮用户勾选完成任务、擅自改期、清空 MIT 或猜测心情；
+   - 严禁自动帮用户勾选完成任务、擅自改期或清空 MIT；不得根据文本、任务完成情况或旧状态推断心情与精力；
    - **未获用户确认前，严禁调用 `summary`（包括 `--draft`）**——`summary --draft` 不是只读预览，仍会发送 `PUT` 写入数据库并把 `saved` 置为 `false`！未确认前请**只在对话中拟稿并展示差异**；
    - 经用户明确确认后再写入，写入前先回读目标日已有的 `highlight` 与 `note`，只提交确认变更的字段并写后回读核对。若只改高光或正文而另一字段为空，服务端会自动补齐；需保持为空时显式传该空字段。
 6. **区分多步工具的部分失败**：
@@ -60,7 +60,6 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
 - **常用枚举**：
   - `--time-type`：`scheduled`（指定时段）| `deadline`（截止时间）| `flexible`（随时可做）
   - `--period`（习惯期望时段）：`morning` | `afternoon` | `evening` | `any`
-  - `--mood`：`心流专注` | `平稳推进` | `略感疲惫` | `需要休息` | `""`
   - `plan` JSON 结构：`{ "mit": { "title": "...", "tag": "#深度成长", "duration": "60m", "timeType": "scheduled", "timeLabel": "09:30 - 11:00", "subtasks": ["..."] }, "tasks": [ ... ] }`（`mit` 省略则保留原 MIT，`mit: null` 则降级原 MIT）。
 - **自省真相源**：完整命令帮助见 `node scripts/open-one.mjs --help`；REST OpenAPI 见 `GET /api/openapi.json`；MCP 工具见 `POST /mcp` 的 `tools/list`。
 
@@ -116,10 +115,9 @@ node scripts/open-one.mjs clear-mit --date "$TARGET_DATE"
 PLAN_KEY="plan-${TARGET_DATE}-01"
 node scripts/open-one.mjs plan --date "$TARGET_DATE" --file "$PLAN_JSON_PATH" --idempotency-key "$PLAN_KEY"
 
-# 5. 仅在用户确认全部四项变更后使用此完整示例；部分编辑省略未改字段
+# 5. 仅在用户确认后保存本次改动；省略未改字段
 node scripts/open-one.mjs summary \
   --date "$TARGET_DATE" \
-  --mood "$MOOD" \
   --highlight "$HIGHLIGHT_TEXT" \
   --note "$PRESERVED_OR_UPDATED_NOTE" \
   --tomorrow-tip "$TOMORROW_TIP"
@@ -159,9 +157,16 @@ node scripts/open-one.mjs habit-update "$HABIT_ID" --reminder-slots "09:00,11:00
 node scripts/open-one.mjs activity --limit 10
 ```
 
+## 复盘心情与精力
+
+- **心情**：CLI v0.11.0 用 `summary --feeling`，MCP `save_daily_summary` 用 `feeling`。五档：很不好 `very_bad`、不太好 `bad`、一般 `neutral`、不错 `good`、很好 `very_good`。
+- **精力**：CLI 用 `summary --energy`，MCP 用 `energy`。三档：疲惫 `low`、适中 `medium`、充沛 `high`。
+- CLI 接受中文或编码，MCP 传编码。两项分别省略保留、传 `""` 清除。CLI `--mood` 也接受新五档（写 `feeling`）；原四类（心流专注、平稳推进、略感疲惫、需要休息）及空串继续写旧 `mood`，清除新心情用 `--feeling ""`。旧状态与新心情/精力分别记录，不自动换算。
+- 只保存用户明确给出且确认的字段，写后回读对应日期核对。CLI 在写入前检查服务器是否支持新字段；MCP 必须先在 `tools/list` 确认 `save_daily_summary` 参数包含要写的字段，旧服务可能忽略新字段，不能将工具成功当作已记录。
+
 ## 历史复盘检索与引用
 
-- 只找复盘：CLI `search "<关键词>" --types summary`，MCP `search_all({ q, types: ["summary"] })`。检索高光、正文和明日微调，不按心情做全文搜索。默认只查已保存记录；用户要求查草稿时加 `--include-drafts` / `includeDrafts: true`。网页本地未保存的编辑对 Agent 不可见。
+- 只找复盘：CLI `search "<关键词>" --types summary`，MCP `search_all({ q, types: ["summary"] })`。检索高光、正文和明日微调，不按心情或精力做全文搜索。默认只查已保存记录；用户要求查草稿时加 `--include-drafts` / `includeDrafts: true`。网页本地未保存的编辑对 Agent 不可见。
 - 按 `hasMore` 和 `nextOffset` 翻页。摘录不是全文，按命中日期调用 `today --date YYYY-MM-DD` 或 `get_today_context({ date })` 读取完整 `summary`；已知日期直接读取。按年月倒序组织，状态单列，相同高光和正文不重复。看统计用 week/calendar，不把手记当作统计指标。
 - 引用随记：先用 notes/list_notes 确认原文和目标日期，回读目标日，将原文追加到已有高光末尾并展示差异。经确认才写，保持原随记不变，不创建任务。不要把 CLI 草稿写入当作网页本地预览。
 

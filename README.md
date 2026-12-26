@@ -64,7 +64,13 @@ node scripts/open-one.mjs upcoming --hours 24
 node scripts/open-one.mjs search "关键词"
 ```
 
-## What’s new in v0.10.0
+## What’s new in v0.11.0
+
+Daily reflections now have two independent, optional fields. With a compatible server, use `summary --feeling` for mood (`very_bad`, `bad`, `neutral`, `good`, `very_good`) and `--energy` for energy (`low`, `medium`, `high`). The CLI also accepts the corresponding Chinese labels. MCP uses `save_daily_summary` with `feeling` and `energy`.
+
+Read the day first and confirm changes with the user. Omit unchanged fields; pass an empty string to clear one. Never infer either value from task performance or historical status. Legacy `--mood` values still refer to the original status; use `--feeling ""` to clear the new mood. Upgrade the server before using the new fields.
+
+## Idea notes and reflection search
 
 Capture an idea without creating a task. Use `notes --query "<keyword>"` to find it, then `note-to-task` only when you want an inbox task. Conversion preserves the original note. Creation and conversion accept distinct, stable `--idempotency-key` values for retries. Only full access permits deletion. These commands require a server with `/api/notes` support.
 
@@ -81,7 +87,7 @@ For past reflections, use `search "<keyword>" --types summary` and read the comp
 | Anniversaries (Solar / Lunar) | `anniversaries`, `anniversary-preview` (read-only solar/lunar conversion & next date), `anniversary-add`, `anniversary-update`, `anniversary-delete` |
 | Tag Aggregation | `tags`, `tag-rename` (atomic rename/merge), `tag-delete` (`--replace-with`) |
 | Idea Notes | `notes`, `note-add`, `note-update` (tags, favorites, text), `note-delete`, `note-to-task` |
-| Daily Reflection | `summary` (confirm in chat before writing) |
+| Daily Reflection | `summary` (`--feeling`, `--energy`, legacy `--mood`; confirm in chat before writing) |
 
 Run `node scripts/open-one.mjs --help` for full options and examples.
 

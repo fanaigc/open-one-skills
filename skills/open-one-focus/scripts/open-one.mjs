@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.10.0';
+const CLI_VERSION = '0.11.0';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -44,6 +44,19 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 const MULTI_FLAGS = new Set(['subtask', 'remove-reminder', 'tags']);
+const FEELING_LABELS = {
+  very_bad: '很不好',
+  bad: '不太好',
+  neutral: '一般',
+  good: '不错',
+  very_good: '很好',
+};
+const ENERGY_LABELS = { low: '疲惫', medium: '适中', high: '充沛' };
+
+function findSummaryLevel(value, labels) {
+  if (value === '') return '';
+  return Object.entries(labels).find(([code, label]) => code === value || label === value)?.[0];
+}
 
 function parseEnvFile(filePath, allowedKeys, allowToken) {
   if (!filePath || !fs.existsSync(filePath)) return false;
@@ -274,7 +287,10 @@ function printHelp() {
   open-one.mjs update-subtask <subtaskId> [--title <标题>] [--done|--undone] [--actor <名>]
   open-one.mjs delete-subtask <subtaskId> [--actor <名>]
   open-one.mjs plan [--date YYYY-MM-DD] [--file <json路径>] [--replace] [--actor <名>] [--idempotency-key <键>]
-  open-one.mjs summary [--date YYYY-MM-DD] [--mood 心流专注|平稳推进|略感疲惫|需要休息] [--highlight <高光>] [--tomorrow-tip <微调>] [--note <正文>] [--draft] [--actor <名>]
+  open-one.mjs summary [--date YYYY-MM-DD] [--feeling <心情>] [--energy <精力>] [--mood <心情或旧状态>] [--highlight <高光>] [--tomorrow-tip <微调>] [--note <正文>] [--draft] [--actor <名>]
+    --feeling: 很不好(very_bad) | 不太好(bad) | 一般(neutral) | 不错(good) | 很好(very_good) | ""
+    --energy: 疲惫(low) | 适中(medium) | 充沛(high) | ""
+    --mood: 新心情（同 --feeling）；心流专注、平稳推进、略感疲惫、需要休息及 "" 写入旧状态
   open-one.mjs habits [--all] [--date YYYY-MM-DD]
   open-one.mjs habit-add <习惯名称> [--tag #健康习惯] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--reminder-slots "09:00,11:00,12:00"] [--mute-reminder] [--backfill-limit 1] [--actor <名>]
   open-one.mjs habit-update <habitId> [--title <名称>] [--tag #标签] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--reminder-slots "09:00,11:00,12:00"] [--mute-reminder|--unmute-reminder] [--backfill-limit N] [--archive|--unarchive] [--actor <名>]
@@ -800,21 +816,56 @@ async function main() {
     }
 
     case 'summary': {
-      const targetDate = await resolveTargetDate(flags.date);
       const payload = {
         source: 'skill',
         actor,
         saved: flags.draft === true ? false : true,
       };
-      if (typeof flags.mood === 'string') payload.mood = flags.mood;
+      if (flags.mood !== undefined) {
+        if (typeof flags.mood !== 'string') throw new Error('--mood 缺少参数');
+        const feeling = findSummaryLevel(flags.mood, FEELING_LABELS);
+        if (feeling) {
+          if (flags.feeling !== undefined) throw new Error('请只用 --feeling 或 --mood 指定新心情');
+          payload.feeling = feeling;
+        } else {
+          payload.mood = flags.mood;
+        }
+      }
+      for (const [field, labels] of [['feeling', FEELING_LABELS], ['energy', ENERGY_LABELS]]) {
+        if (flags[field] === undefined) continue;
+        const value = findSummaryLevel(flags[field], labels);
+        if (value === undefined) throw new Error(`--${field} 需要合法的中文档位、编码或空串，详见 --help`);
+        payload[field] = value;
+      }
       if (typeof flags.highlight === 'string') payload.highlight = flags.highlight;
       if (typeof flags['tomorrow-tip'] === 'string') payload.tomorrowTip = flags['tomorrow-tip'];
       if (typeof flags.note === 'string') payload.note = flags.note;
 
+      const newFields = ['feeling', 'energy'].filter((field) => field in payload);
+      if (newFields.length > 0) {
+        // Older servers silently strip these fields, then still save the rest of the request.
+        const openapi = await apiRequest('/api/openapi.json');
+        const properties = openapi.paths?.['/api/days/{date}/summary']?.put
+          ?.requestBody?.content?.['application/json']?.schema?.properties;
+        const unsupported = newFields.filter((field) => !properties?.[field]);
+        if (unsupported.length > 0) {
+          const err = new Error(`后端不支持每日复盘字段 ${unsupported.join('、')}；请升级后端，未执行写入`);
+          err.code = 'UNSUPPORTED_FEATURE';
+          throw err;
+        }
+      }
+
+      const targetDate = await resolveTargetDate(flags.date);
       out = await apiRequest(`/api/days/${encodeURIComponent(targetDate)}/summary`, {
         method: 'PUT',
         body: payload,
       });
+      const unconfirmed = newFields.filter((field) => out.data?.[field] !== payload[field]);
+      if (unconfirmed.length > 0) {
+        const err = new Error(`后端未确认复盘字段 ${unconfirmed.join('、')}；其他字段可能已保存，请先回读复盘再决定是否补写`);
+        err.code = 'UNCONFIRMED_WRITE';
+        throw err;
+      }
       break;
     }
 
