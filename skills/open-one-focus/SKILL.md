@@ -1,6 +1,6 @@
 ---
 name: open-one-focus
-description: Operate the 晨汐日课 (open-one) personal focus board and daily habit tracker via its zero-dependency Node 22+ REST CLI or Streamable HTTP MCP endpoint. Use when reading today/week/month context, managing daily habits and check-ins, quick-adding tasks with idempotency keys, importing library items, managing subtasks, updating or rescheduling tasks, planning a day, or guiding a confirmed evening shutdown and reflection.
+description: Operate the 晨汐日课 (open-one) personal focus board and daily habit tracker via its zero-dependency Node 22+ REST CLI or Streamable HTTP MCP endpoint. Use when reading today/week/month context, managing daily habits and check-ins, capturing and searching idea notes or turning them into inbox tasks, quick-adding tasks with idempotency keys, importing library items, managing subtasks, updating or rescheduling tasks, planning a day, or finding and reading historical daily reflections, guiding a confirmed evening shutdown and reflection.
 license: MIT
 compatibility: Node.js >= 22 (zero external npm dependencies)
 ---
@@ -28,7 +28,7 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
 5. **保护用户原有复盘手记（确认式晚间收口）**：
    - 严禁自动帮用户勾选完成任务、擅自改期、清空 MIT 或猜测心情；
    - **未获用户确认前，严禁调用 `summary`（包括 `--draft`）**——`summary --draft` 不是只读预览，仍会发送 `PUT` 写入数据库并把 `saved` 置为 `false`！未确认前请**只在对话中拟稿并展示差异**；
-   - 经用户明确确认后再写入，写入前先回读目标日已有的 `highlight` 与 `note`，显式保留已有非空内容并写后回读核对。
+   - 经用户明确确认后再写入，写入前先回读目标日已有的 `highlight` 与 `note`，只提交确认变更的字段并写后回读核对。若只改高光或正文而另一字段为空，服务端会自动补齐；需保持为空时显式传该空字段。
 6. **区分多步工具的部分失败**：
    - 通过 MCP 调用 `upsert_mit` 或 `update_task` 同时组合多个动作时，各步骤分独立事务执行，后一步失败**不会回滚前一步**；收到 `result.isError: true` 时先回读状态再止损。
 
@@ -46,7 +46,8 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
   - `mitStreak.currentStreak`：**仅已完成 MIT** 的连续天数（自动派生，无需手动建习惯）。
   - `habits[].currentStreak`：**各自定义习惯各自独立**的连续天数（来自 `habit_checkins`）。
 - **检索能力分工（避免漏查或误以为不能搜）**：
-  - **跨域关键词搜索**（推荐用于回忆历史备注/总结/打卡/任务/纪念日线索）：CLI `search "<关键词>"` 或 MCP `search_all({ q })`，一次查任务标题/标签/`note`/子任务、已保存每日总结、活跃习惯打卡备注与纪念日标题/备注（按日期降序返回短摘录，支持 `--limit`/`--offset` 分页，`--include-drafts` / `--include-archived` 纳入草稿与归档项）。
+  - **跨域关键词搜索**（推荐用于回忆历史备注/总结/打卡/任务/纪念日线索）：CLI `search "<关键词>"` 或 MCP `search_all({ q })`，一次查任务标题/标签/`note`/子任务、已保存每日复盘、活跃习惯打卡备注与纪念日标题/备注（按日期降序返回短摘录，支持 `--limit`/`--offset` 分页，`--include-drafts` / `--include-archived` 纳入草稿与归档项）。
+  - **灵感随记检索**：用 CLI `notes --query "<关键词>"` 或 MCP `list_notes({ q })` 查询，随记不纳入 `search_all`。
   - **任务库与排期任务检索**：CLI `library --query "<关键词>" --include-scheduled` 或 MCP `list_library({ query, includeScheduled: true })`，仅匹配标题/标签/子任务，已排期部分最多返回 50 条（`scheduledHasMore: true` 表示有更多）。
 - **标签管理与无标签语义**：任务与习惯均允许空字符串 `""` 表示无标签（如 `update <id> --tag ""`、`habit-update <id> --tag ""`）；周报分布将无标签任务归入 `未分类`。使用 `tags` 查看全局非空标签及关联任务/习惯计数，确认影响范围后再执行 `tag-rename`（兼合并）或 `tag-delete`（默认清空标签，可加 `--replace-with` 替换为兜底标签）。
 - **每日打卡（Habits）**：习惯独立建表（不混入任务表）；`today` / `week` / `calendar` 均会一并返回 `mitStreak` 与 `habits`（含 `reminderTime`、`reminderSlots` 与 `todayChecked`）；按名称打卡若命中多个活跃习惯会返回 `409 CONFLICT` 并列出候选 ID，请向用户确认后改传 `habitId`。禁止对未来日期打卡。
@@ -115,7 +116,7 @@ node scripts/open-one.mjs clear-mit --date "$TARGET_DATE"
 PLAN_KEY="plan-${TARGET_DATE}-01"
 node scripts/open-one.mjs plan --date "$TARGET_DATE" --file "$PLAN_JSON_PATH" --idempotency-key "$PLAN_KEY"
 
-# 5. 经用户确认后保存每日总结（显式保留已有 note 与 highlight）
+# 5. 仅在用户确认全部四项变更后使用此完整示例；部分编辑省略未改字段
 node scripts/open-one.mjs summary \
   --date "$TARGET_DATE" \
   --mood "$MOOD" \
@@ -158,13 +159,33 @@ node scripts/open-one.mjs habit-update "$HABIT_ID" --reminder-slots "09:00,11:00
 node scripts/open-one.mjs activity --limit 10
 ```
 
+## 历史复盘检索与引用
+
+- 只找复盘：CLI `search "<关键词>" --types summary`，MCP `search_all({ q, types: ["summary"] })`。检索高光、正文和明日微调，不按心情做全文搜索。默认只查已保存记录；用户要求查草稿时加 `--include-drafts` / `includeDrafts: true`。网页本地未保存的编辑对 Agent 不可见。
+- 按 `hasMore` 和 `nextOffset` 翻页。摘录不是全文，按命中日期调用 `today --date YYYY-MM-DD` 或 `get_today_context({ date })` 读取完整 `summary`；已知日期直接读取。按年月倒序组织，状态单列，相同高光和正文不重复。看统计用 week/calendar，不把手记当作统计指标。
+- 引用随记：先用 notes/list_notes 确认原文和目标日期，回读目标日，将原文追加到已有高光末尾并展示差异。经确认才写，保持原随记不变，不创建任务。不要把 CLI 草稿写入当作网页本地预览。
+
+## 灵感随记
+
+随记保存还不需要执行的想法，不视为任务或每日复盘。先按关键词、标签或收藏状态检索，明确目标后修改对应 `id`；只在用户要求转为待办时创建收集箱任务，保留原随记。创建及转任务使用各自稳定的幂等键，网络超时按同键同载荷重试；编辑、收藏或删除超时先回读核对。删除只允许 `full` 凭据，操作前先取得用户明确同意。
+
+| 用途 | CLI 命令与参数 | MCP 工具与参数 |
+| --- | --- | --- |
+| 查询随记 | `notes [--query <词>] [--tag <标签>] [--favorite[=false]]` | `list_notes`：可选 `q`、`tag`、`favorite` |
+| 写下随记 | `note-add <正文> [--tags <标签>…] [--favorite] --idempotency-key <键>` | `manage_note`：`action: "create"`、`body`、`clientRequestId`，可选 `tags` 和 `favorite` |
+| 编辑或收藏 | `note-update <id> [--body <正文>] [--tags <标签>…] [--clear-tags] [--favorite[=false]]` | `manage_note`：`action: "update"`、`id`，提供要改的 `body`、`tags` 或 `favorite` |
+| 转任务 | `note-to-task <id> --idempotency-key <键>` | `manage_note`：`action: "to_task"`、`id`、`clientRequestId` |
+| 删除 | `note-delete <id>` | `manage_note`：`action: "delete"`、`id` |
+
+每个标签用一次 `--tags`；编辑时 `--clear-tags`（MCP 用 `tags: []`）清空。`--favorite=false` 用来查未收藏或取消收藏。
+
 ## 标准工作流
 
 1. **早间规划**：`today` 查看逾期与既有安排 → `library --kind inbox` 检索待办 → 在对话中提出建议 MIT 与 3–5 项待办 → 经用户确认后用 `plan`（不加 `--replace`，带唯一幂等键）或 `import-library` 落库 → 回读 `today` 核对。
-2. **随时快记**：口语化任务直接用 `add` + 唯一幂等键交给后端解析日期与时刻；无日期灵感传 `--date "" --kind inbox` → 回读核对。
+2. **随时快记**：口语化任务直接用 `add` + 唯一幂等键交给后端解析日期与时刻；明确是待办但不排期时传 `--date "" --kind inbox` → 回读核对。
 3. **确认式晚间收口（Daily Shutdown）**：
    - 运行 `today` 读取当日完成项、未完成项及现有 `summary.highlight` / `summary.note`；
    - 在对话中列出未完成项请用户逐项拍板（顺延明天 / 放弃不再做 / 退回收集箱 / 保留不动），并给出总结草稿与差异对比；
-   - 仅按用户明确指令执行更新，保存总结时显式传全 `highlight` 与 `note` 防止覆盖长手记；
+   - 仅按用户明确指令执行更新，保存复盘时只传确认变更的字段，避免旧值覆盖其他端的新内容；
    - 若发现期间数据已变化，先停止写入并向用户汇报最新状态，完成后回读确认。
 4. **周报与月度复盘**：运行 `week` 获取 7 天完成率、MIT 达成天数、标签专注时长与每日手记（或运行 `calendar` 看整月节律），输出结构化复盘。

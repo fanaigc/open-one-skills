@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.9.0';
+const CLI_VERSION = '0.10.0';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -39,9 +39,11 @@ const BOOLEAN_FLAGS = new Set([
   'snooze',
   'mute-reminder',
   'unmute-reminder',
+  'favorite',
+  'clear-tags',
 ]);
 
-const MULTI_FLAGS = new Set(['subtask', 'remove-reminder']);
+const MULTI_FLAGS = new Set(['subtask', 'remove-reminder', 'tags']);
 
 function parseEnvFile(filePath, allowedKeys, allowToken) {
   if (!filePath || !fs.existsSync(filePath)) return false;
@@ -286,6 +288,11 @@ function printHelp() {
   open-one.mjs tags
   open-one.mjs tag-rename <原标签> <目标标签> [--actor <名>]
   open-one.mjs tag-delete <标签> [--replace-with <#兜底标签>] [--actor <名>]
+  open-one.mjs notes [--query <关键词>] [--tag <标签>] [--favorite[=false]]
+  open-one.mjs note-add <正文> [--tags <标签>…] [--favorite] [--actor <名>] [--idempotency-key <键>]
+  open-one.mjs note-update <id> [--body <正文>] [--tags <标签>…|--clear-tags] [--favorite[=false]] [--actor <名>]
+  open-one.mjs note-delete <id> [--actor <名>]
+  open-one.mjs note-to-task <id> [--actor <名>] [--idempotency-key <键>]
   open-one.mjs activity [--limit 20]`);
 }
 
@@ -1155,6 +1162,72 @@ async function main() {
           source: 'skill',
           actor,
         },
+      });
+      break;
+    }
+
+    case 'notes': {
+      const query = new URLSearchParams();
+      if (typeof flags.query === 'string') query.set('q', flags.query);
+      if (typeof flags.tag === 'string') query.set('tag', flags.tag);
+      if (typeof flags.favorite === 'boolean') query.set('favorite', String(flags.favorite));
+      const suffix = query.size ? `?${query}` : '';
+      out = await apiRequest(`/api/notes${suffix}`);
+      break;
+    }
+
+    case 'note-add': {
+      const body = positionals.slice(1).join(' ').trim();
+      if (!body) throw new Error('用法: open-one.mjs note-add <正文>');
+      out = await apiRequest('/api/notes', {
+        method: 'POST',
+        body: {
+          body,
+          tags: flags.tags,
+          favorite: flags.favorite,
+          source: 'skill',
+          actor,
+          clientRequestId: idempotencyKey || undefined,
+        },
+        idempotencyKey,
+      });
+      break;
+    }
+
+    case 'note-update': {
+      const id = positionals[1];
+      if (!id) throw new Error('用法: open-one.mjs note-update <id> [选项]');
+      if (flags['clear-tags'] === true && flags.tags !== undefined) {
+        throw new Error('不能同时传入 --tags 与 --clear-tags');
+      }
+      const body = typeof flags.body === 'string' ? flags.body : undefined;
+      const tags = flags['clear-tags'] === true ? [] : flags.tags;
+      const favorite = flags.favorite;
+      if (body === undefined && tags === undefined && favorite === undefined) {
+        throw new Error('note-update 至少需要提供 --body、--tags、--clear-tags 或 --favorite 之一');
+      }
+      out = await apiRequest(`/api/notes/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: { body, tags, favorite, source: 'skill', actor },
+      });
+      break;
+    }
+
+    case 'note-delete': {
+      const id = positionals[1];
+      if (!id) throw new Error('用法: open-one.mjs note-delete <id>');
+      const query = new URLSearchParams({ source: 'skill', actor });
+      out = await apiRequest(`/api/notes/${encodeURIComponent(id)}?${query}`, { method: 'DELETE' });
+      break;
+    }
+
+    case 'note-to-task': {
+      const id = positionals[1];
+      if (!id) throw new Error('用法: open-one.mjs note-to-task <id>');
+      out = await apiRequest(`/api/notes/${encodeURIComponent(id)}/to-task`, {
+        method: 'POST',
+        body: { source: 'skill', actor, clientRequestId: idempotencyKey || undefined },
+        idempotencyKey,
       });
       break;
     }

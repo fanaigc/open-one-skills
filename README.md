@@ -1,6 +1,6 @@
 # open-one-skills
 
-Agent skills for **晨汐日课 (open-one)** — a Bot-first personal focus board, daily habit tracker, anniversary tracker & 0-Token Webhook reminder hub.
+Agent skills for **晨汐日课 (open-one)** — a Bot-first personal focus board, idea journal, daily reflection archive, habit tracker, anniversary tracker & 0-Token Webhook reminder hub.
 
 All skills operate strictly over the `open-one` HTTP REST API (or optional Streamable HTTP MCP endpoint) with zero third-party npm dependencies.
 
@@ -64,7 +64,13 @@ node scripts/open-one.mjs upcoming --hours 24
 node scripts/open-one.mjs search "关键词"
 ```
 
-## Supported CLI Commands (34)
+## What’s new in v0.10.0
+
+Capture an idea without creating a task. Use `notes --query "<keyword>"` to find it, then `note-to-task` only when you want an inbox task. Conversion preserves the original note. Creation and conversion accept distinct, stable `--idempotency-key` values for retries. Only full access permits deletion. These commands require a server with `/api/notes` support.
+
+For past reflections, use `search "<keyword>" --types summary` and read the complete entry with `today --date YYYY-MM-DD`. Drafts are excluded unless you pass `--include-drafts`. Idea notes are searched separately.
+
+## Supported CLI Commands (39)
 
 | Category | Commands |
 | --- | --- |
@@ -74,6 +80,7 @@ node scripts/open-one.mjs search "关键词"
 | Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update` (`--reminder-slots`, `--mute-reminder`), `checkin` (`--undo`, `--force`, `--note`, `--idempotency-key`) |
 | Anniversaries (Solar / Lunar) | `anniversaries`, `anniversary-preview` (read-only solar/lunar conversion & next date), `anniversary-add`, `anniversary-update`, `anniversary-delete` |
 | Tag Aggregation | `tags`, `tag-rename` (atomic rename/merge), `tag-delete` (`--replace-with`) |
+| Idea Notes | `notes`, `note-add`, `note-update` (tags, favorites, text), `note-delete`, `note-to-task` |
 | Daily Reflection | `summary` (confirm in chat before writing) |
 
 Run `node scripts/open-one.mjs --help` for full options and examples.
@@ -82,7 +89,7 @@ Run `node scripts/open-one.mjs --help` for full options and examples.
 
 If your agent host natively supports Streamable HTTP MCP, you can also attach:
 
-- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **15 tools**: 5 read-only including `search_all`, 10 write including `manage_habit`, `checkin_habit`, `manage_tag` & `manage_anniversary`)
+- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **17 tools**: 6 read-only including `search_all` and `list_notes`, 11 write including `manage_note`, `manage_habit`, `checkin_habit`, `manage_tag` & `manage_anniversary`)
 - Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (three task outcomes — completed / reversible abandoned with MIT auto-vacate / physical delete, separated multi-reminders & non-overwriting snooze, three distinct streak definitions, Webhook vs Bot morning digest dedupe, solar/lunar correction vs conversion, idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
 
 ## License
