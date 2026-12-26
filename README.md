@@ -64,7 +64,11 @@ node scripts/open-one.mjs upcoming --hours 24
 node scripts/open-one.mjs search "关键词"
 ```
 
-## What’s new in v0.11.0
+## What’s new in v0.11.1
+
+A daily reflection can be just one sentence, a mood or an energy level. Keep the original wording in `note`. Highlights and tomorrow’s adjustments are optional, not a questionnaire. When quoting an idea, append it to the reflection body and keep the source note intact. Read the target day first and confirm changes before writing.
+
+## Mood and energy (v0.11.0)
 
 Daily reflections now have two independent, optional fields. With a compatible server, use `summary --feeling` for mood (`very_bad`, `bad`, `neutral`, `good`, `very_good`) and `--energy` for energy (`low`, `medium`, `high`). The CLI also accepts the corresponding Chinese labels. MCP uses `save_daily_summary` with `feeling` and `energy`.
 

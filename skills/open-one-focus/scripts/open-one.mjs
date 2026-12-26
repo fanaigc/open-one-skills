@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.11.0';
+const CLI_VERSION = '0.11.1';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -288,6 +288,7 @@ function printHelp() {
   open-one.mjs delete-subtask <subtaskId> [--actor <名>]
   open-one.mjs plan [--date YYYY-MM-DD] [--file <json路径>] [--replace] [--actor <名>] [--idempotency-key <键>]
   open-one.mjs summary [--date YYYY-MM-DD] [--feeling <心情>] [--energy <精力>] [--mood <心情或旧状态>] [--highlight <高光>] [--tomorrow-tip <微调>] [--note <正文>] [--draft] [--actor <名>]
+    一句话复盘用 --note；高光、明日微调均选填。先回读，已有高光时省略 --highlight，高光为空且需保持为空时传 --highlight ""。
     --feeling: 很不好(very_bad) | 不太好(bad) | 一般(neutral) | 不错(good) | 很好(very_good) | ""
     --energy: 疲惫(low) | 适中(medium) | 充沛(high) | ""
     --mood: 新心情（同 --feeling）；心流专注、平稳推进、略感疲惫、需要休息及 "" 写入旧状态

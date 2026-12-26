@@ -115,12 +115,9 @@ node scripts/open-one.mjs clear-mit --date "$TARGET_DATE"
 PLAN_KEY="plan-${TARGET_DATE}-01"
 node scripts/open-one.mjs plan --date "$TARGET_DATE" --file "$PLAN_JSON_PATH" --idempotency-key "$PLAN_KEY"
 
-# 5. 仅在用户确认后保存本次改动；省略未改字段
-node scripts/open-one.mjs summary \
-  --date "$TARGET_DATE" \
-  --highlight "$HIGHLIGHT_TEXT" \
-  --note "$PRESERVED_OR_UPDATED_NOTE" \
-  --tomorrow-tip "$TOMORROW_TIP"
+# 5. 一句话复盘：仅在回读确认高光为空、用户确认正文后，显式保持高光为空
+node scripts/open-one.mjs summary --date "$TARGET_DATE" --note "$CONFIRMED_NOTE" --highlight ""
+# 若已有高光，请省略 --highlight，不要传空串。
 
 # 6. 每日打卡（新建习惯、按名/ID 打卡、常规补签、管理员确认后历史迁入、撤销）
 node scripts/open-one.mjs habits
@@ -157,9 +154,15 @@ node scripts/open-one.mjs habit-update "$HABIT_ID" --reminder-slots "09:00,11:00
 node scripts/open-one.mjs activity --limit 10
 ```
 
+## 轻量复盘（v0.11.1）
+
+- 一句话也可以完成复盘。用户只想记感受时，不追问高光、明日计划或未完成任务。心情、精力、正文可单独记录；只有明确要求晚间收口时才进入任务处理流程。
+- 保留用户原话为 `note`。先读目标日：补充时将新内容另起一段追加，替换须明确确认。已有独立高光不改；若高光为空，写正文时显式传 `highlight: ""`，避免旧接口自动复制正文。只记录心情或精力时不传文本字段。
+- 仅在用户要求时提炼高光或明日微调，先在对话中展示并确认，再分别写入 `highlight` / `tomorrowTip`。不得用提炼内容替代原文，不自动创建任务。写入前回读核对，写后验证。
+
 ## 复盘心情与精力
 
-- **心情**：CLI v0.11.0 用 `summary --feeling`，MCP `save_daily_summary` 用 `feeling`。五档：很不好 `very_bad`、不太好 `bad`、一般 `neutral`、不错 `good`、很好 `very_good`。
+- **心情**：CLI 自 v0.11.0 起用 `summary --feeling`，MCP `save_daily_summary` 用 `feeling`。五档：很不好 `very_bad`、不太好 `bad`、一般 `neutral`、不错 `good`、很好 `very_good`。
 - **精力**：CLI 用 `summary --energy`，MCP 用 `energy`。三档：疲惫 `low`、适中 `medium`、充沛 `high`。
 - CLI 接受中文或编码，MCP 传编码。两项分别省略保留、传 `""` 清除。CLI `--mood` 也接受新五档（写 `feeling`）；原四类（心流专注、平稳推进、略感疲惫、需要休息）及空串继续写旧 `mood`，清除新心情用 `--feeling ""`。旧状态与新心情/精力分别记录，不自动换算。
 - 只保存用户明确给出且确认的字段，写后回读对应日期核对。CLI 在写入前检查服务器是否支持新字段；MCP 必须先在 `tools/list` 确认 `save_daily_summary` 参数包含要写的字段，旧服务可能忽略新字段，不能将工具成功当作已记录。
@@ -168,7 +171,7 @@ node scripts/open-one.mjs activity --limit 10
 
 - 只找复盘：CLI `search "<关键词>" --types summary`，MCP `search_all({ q, types: ["summary"] })`。检索高光、正文和明日微调，不按心情或精力做全文搜索。默认只查已保存记录；用户要求查草稿时加 `--include-drafts` / `includeDrafts: true`。网页本地未保存的编辑对 Agent 不可见。
 - 按 `hasMore` 和 `nextOffset` 翻页。摘录不是全文，按命中日期调用 `today --date YYYY-MM-DD` 或 `get_today_context({ date })` 读取完整 `summary`；已知日期直接读取。按年月倒序组织，状态单列，相同高光和正文不重复。看统计用 week/calendar，不把手记当作统计指标。
-- 引用随记：先用 notes/list_notes 确认原文和目标日期，回读目标日，将原文追加到已有高光末尾并展示差异。经确认才写，保持原随记不变，不创建任务。不要把 CLI 草稿写入当作网页本地预览。
+- 引用随记：先用 notes/list_notes 确认原文和目标日期，回读目标日，将原文追加到已有正文（`note`）末尾并展示差异。经确认才写，保持原随记不变，不创建任务。不要把 CLI 草稿写入当作网页本地预览。
 
 ## 灵感随记
 
