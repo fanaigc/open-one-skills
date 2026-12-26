@@ -1,6 +1,6 @@
 # open-one-skills
 
-Agent skills for **晨汐日课 (open-one)** — a Bot-first personal focus board, daily habit tracker & rhythm hub.
+Agent skills for **晨汐日课 (open-one)** — a Bot-first personal focus board, daily habit tracker, anniversary tracker & 0-Token Webhook reminder hub.
 
 All skills operate strictly over the `open-one` HTTP REST API (or optional Streamable HTTP MCP endpoint) with zero third-party npm dependencies.
 
@@ -36,7 +36,7 @@ Point the skill to your running `open-one` server using **either** environment v
 ```bash
 export OPEN_ONE_API_URL="http://<YOUR_SERVER_HOST>:3001"
 # Optional: set only if your server enables Bearer token auth.
-# For daily AI assistants, prefer a restricted safe-write token (blocks physical deletes, replaceExisting, force backfill & raising backfill limits).
+# For daily AI assistants, prefer a restricted safe-write token (blocks physical deletes, replaceExisting, force backfill, raising backfill limits & global reminder settings).
 export OPEN_ONE_API_TOKEN=""
 ```
 
@@ -60,17 +60,20 @@ Run from the installed `open-one-focus` directory:
 ```bash
 node scripts/open-one.mjs doctor
 node scripts/open-one.mjs today
+node scripts/open-one.mjs upcoming --hours 24
 node scripts/open-one.mjs search "关键词"
 ```
 
-## Supported CLI Commands (23)
+## Supported CLI Commands (32)
 
 | Category | Commands |
 | --- | --- |
-| Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `library` (`--include-scheduled`), `search` (cross-domain search), `activity` |
-| Task & MIT Management | `add` (`--duration-minutes`, `--subtask`, `--note`), `update` (`--note`), `delete`, `promote-mit`, `clear-mit`, `plan` |
+| Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `library` (`--include-scheduled`), `search` (cross-domain search), `upcoming` (next reminder plan preview), `activity` |
+| Task & MIT Management | `add` (`--duration-minutes`, `--subtask`, `--note`, `--remind-at`, `--mute-reminder`), `update` (`--note`, `--remind-at`, `--snooze-until`, `--mute-reminder`), `delete`, `promote-mit`, `clear-mit`, `plan` |
 | Library & Subtasks | `import-library`, `add-subtask`, `update-subtask`, `delete-subtask` |
-| Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update`, `checkin` (`--undo`, `--force`, `--note`, `--idempotency-key`) |
+| Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update` (`--reminder-slots`, `--mute-reminder`), `checkin` (`--undo`, `--force`, `--note`, `--idempotency-key`) |
+| Anniversaries (Solar / Lunar) | `anniversaries`, `anniversary-preview` (read-only solar/lunar conversion & next date), `anniversary-add`, `anniversary-update`, `anniversary-delete` |
+| Tag Aggregation | `tags`, `tag-rename` (atomic rename/merge), `tag-delete` (`--replace-with`) |
 | Daily Reflection | `summary` (confirm in chat before writing) |
 
 Run `node scripts/open-one.mjs --help` for full options and examples.
@@ -79,8 +82,8 @@ Run `node scripts/open-one.mjs --help` for full options and examples.
 
 If your agent host natively supports Streamable HTTP MCP, you can also attach:
 
-- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **13 tools**: 5 read-only including `search_all`, 8 write including `manage_habit` & `checkin_habit`)
-- Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (three distinct streak definitions, idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
+- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **15 tools**: 5 read-only including `search_all`, 10 write including `manage_habit`, `checkin_habit`, `manage_tag` & `manage_anniversary`)
+- Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (three distinct streak definitions, Webhook vs Bot morning digest dedupe, solar/lunar correction vs conversion, idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
 
 ## License
 

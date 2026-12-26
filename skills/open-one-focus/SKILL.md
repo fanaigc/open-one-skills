@@ -16,14 +16,15 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
    - 任何规划、改期或复盘前先读取目标日上下文（`today`）。
    - `add` 返回体不含所属日期与 MIT 标记，写入后须回读目标日或任务库核对落位。
 3. **每个逻辑动作使用唯一幂等键**：
-   - 调用 `add`、`plan` 或 `checkin` 时**始终传入唯一且稳定的 `--idempotency-key` / `clientRequestId`**；
+   - 调用 `add`、`plan`、`checkin` 或 `anniversary-add` 时**始终传入唯一且稳定的 `--idempotency-key` / `clientRequestId`**；
    - 超时重试必须复用**相同的键、相同的目标日期和相同的载荷**；新意图必须换新键；
-   - `update`、`import-library`、`add-subtask`、`update-subtask`、`delete-subtask`、`habit-add`、`habit-update`、`summary` 无全局幂等键保护，超时不确定是否落库时**先回读再决定是否补做**，严禁盲目重试。
-4. **高危删除、替换与越额补签必须先确认**：
-   - `delete` 会物理删除任务并级联删除子任务，`delete-subtask` 会物理删除单条子任务（均仅 `full` 凭据可用）；
+   - `update`、`import-library`、`add-subtask`、`update-subtask`、`delete-subtask`、`habit-add`、`habit-update`、`anniversary-update`、`summary`、`tag-rename`、`tag-delete` 无全局幂等键保护，超时不确定是否落库时**先回读再决定是否补做**，严禁盲目重试。
+4. **高危删除、全局改标签、替换与越额补签必须先确认**：
+   - `delete` 会物理删除任务并级联删除子任务，`delete-subtask` 会物理删除单条子任务，`anniversary-delete` 会物理删除纪念日，`tag-delete`（及 MCP `manage_tag({ action: "delete" })`）会批量清空或替换所有关联任务与习惯的标签（以上均仅 `full` 凭据可用；日常停用习惯或纪念日优先使用 `--archive`）；
+   - **调用 `tag-delete` 或全局 `tag-rename`（或 MCP `manage_tag` 的 `delete` / `rename`）前，必须先用 `tags` / `manage_tag({ action: "list" })` 查出影响的任务与习惯条数并向用户确认，再执行写操作**（目标标签已存在时 `rename` 会不可逆合并）；
    - `plan --replace`（或 JSON 内 `replaceExisting: true`）会**物理删除目标日全部未完成任务（含未完成 MIT）及子任务**；
    - `checkin --force`（跳过习惯每自然月补签上限，专用于一次性迁入历史记录）与调高 `monthlyBackfillLimit` 均仅 `full` 凭据可用；**日常补签超额时直接停止并告知用户，严禁自行调大 `monthlyBackfillLimit` 来绕过补签限制**；历史迁入经用户明确确认后，由 `full` 凭据逐日传 `--force`（每个日期使用独立幂等键），不改动长期额度；
-   - 默认只追加（不传 `--replace`）。凡涉及删除、替换或越额补签，必须先向用户说明清单并取得明确同意。
+   - 默认只追加（不传 `--replace`）。凡涉及删除、全局改标签、替换或越额补签，必须先向用户说明清单并取得明确同意。
 5. **保护用户原有复盘手记（确认式晚间收口）**：
    - 严禁自动帮用户勾选完成任务、擅自改期、清空 MIT 或猜测心情；
    - **未获用户确认前，严禁调用 `summary`（包括 `--draft`）**——`summary --draft` 不是只读预览，仍会发送 `PUT` 写入数据库并把 `saved` 置为 `false`！未确认前请**只在对话中拟稿并展示差异**；
@@ -41,9 +42,16 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
   - `mitStreak.currentStreak`：**仅已完成 MIT** 的连续天数（自动派生，无需手动建习惯）。
   - `habits[].currentStreak`：**各自定义习惯各自独立**的连续天数（来自 `habit_checkins`）。
 - **检索能力分工（避免漏查或误以为不能搜）**：
-  - **跨域关键词搜索**（推荐用于回忆历史备注/总结/打卡/任务）：CLI `search "<关键词>"` 或 MCP `search_all({ q })`，一次查任务标题/标签/`note`/子任务、已保存每日总结与活跃习惯打卡备注（按日期降序返回短摘录，支持 `--limit`/`--offset` 分页，`--include-drafts` / `--include-archived` 纳入草稿与归档习惯）。
+  - **跨域关键词搜索**（推荐用于回忆历史备注/总结/打卡/任务/纪念日线索）：CLI `search "<关键词>"` 或 MCP `search_all({ q })`，一次查任务标题/标签/`note`/子任务、已保存每日总结、活跃习惯打卡备注与纪念日标题/备注（按日期降序返回短摘录，支持 `--limit`/`--offset` 分页，`--include-drafts` / `--include-archived` 纳入草稿与归档项）。
   - **任务库与排期任务检索**：CLI `library --query "<关键词>" --include-scheduled` 或 MCP `list_library({ query, includeScheduled: true })`，仅匹配标题/标签/子任务，已排期部分最多返回 50 条（`scheduledHasMore: true` 表示有更多）。
-- **每日打卡（Habits）**：习惯独立建表（不混入任务表）；`today` / `week` / `calendar` 均会一并返回 `mitStreak` 与 `habits`（含 `reminderTime` 与 `todayChecked`）；按名称打卡若命中多个活跃习惯会返回 `409 CONFLICT` 并列出候选 ID，请向用户确认后改传 `habitId`。禁止对未来日期打卡。
+- **标签管理与无标签语义**：任务与习惯均允许空字符串 `""` 表示无标签（如 `update <id> --tag ""`、`habit-update <id> --tag ""`）；周报分布将无标签任务归入 `未分类`。使用 `tags` 查看全局非空标签及关联任务/习惯计数，确认影响范围后再执行 `tag-rename`（兼合并）或 `tag-delete`（默认清空标签，可加 `--replace-with` 替换为兜底标签）。
+- **每日打卡（Habits）**：习惯独立建表（不混入任务表）；`today` / `week` / `calendar` 均会一并返回 `mitStreak` 与 `habits`（含 `reminderTime`、`reminderSlots` 与 `todayChecked`）；按名称打卡若命中多个活跃习惯会返回 `409 CONFLICT` 并列出候选 ID，请向用户确认后改传 `habitId`。禁止对未来日期打卡。
+- **纪念日（Anniversaries）与 0-Token 提醒引擎协作铁律**：
+  - **严禁大模型心算农历或倒数天数**：一切公农历换算、`nextDate`、`daysUntil`、`elapsedDays` 与周年/岁数必须以 `today`（`upcomingAnniversaries`）、`anniversary-preview` 或 `anniversaries` / MCP `manage_anniversary` 返回值为准。
+  - **早报尊重 Webhook 分工，绝不双重催办**：读取 `today` 返回的 `reminderChannel` 与 `upcomingAnniversaries[].willWebhookRemindToday`——当 `reminderChannel.active === true` 且对应项已由 Webhook 接管（`willWebhookRemindToday === true`）时，早报不要重复逐条报时或催办；仅当未被 Webhook 接管且 `reminderHitToday === true` 时在早报主动播报并结合 `note` 线索给建议；若 `reminderChannel.terminalFailedCount > 0`，在摘要末尾加一行通道投递异常提示即可。
+  - **严格区分「历法纠错」与「公农历同日换算」**：用户说“填成了公历，其实是农历 X 月 X 日”时保留月日数字只改 `calendarType: "lunar"`；用户说“只知道身份证公历生日，想按农历过”时，先用 `anniversary-preview` 查 `originLunar` 再保存，绝不凭印象盲转。
+  - **不胡编年份 & 保护旧线索**：用户未提年份时 `year` 留空（不传 `--year`）；事后补充礼物记录时先读原 `note` 再追加，不覆盖旧内容。
+  - **微信延后/静音闭环**：当用户回复“15 分钟后再提醒我”或“这个别再提醒了”时，直接调用 `update <taskId> --snooze-until "YYYY-MM-DD HH:mm"` / `--mute-reminder`（或 MCP `update_task`），并支持用 `upcoming` 查看未来预计发送的提醒计划（如用户问“今天几点会提醒我什么”）。
 - **常用枚举**：
   - `--time-type`：`scheduled`（指定时段）| `deadline`（截止时间）| `flexible`（随时可做）
   - `--period`（习惯期望时段）：`morning` | `afternoon` | `evening` | `any`
@@ -119,7 +127,26 @@ node scripts/open-one.mjs checkin "健身操" --date "2026-12-25" --note "补录
 node scripts/open-one.mjs checkin "健身操" --date "2026-12-22" --force --note "历史迁入" --idempotency-key "mig-gym-20261222"
 node scripts/open-one.mjs checkin "健身操" --undo
 
-# 7. 核对审计日志
+# 7. 纪念日（支持公/农历、不填年份、单整数分级防轰炸提醒与双历实时预览）
+node scripts/open-one.mjs anniversaries --within-days 30
+node scripts/open-one.mjs anniversary-preview --calendar lunar --year 1994 --month 11 --day 23 --category birthday
+node scripts/open-one.mjs anniversary-add "妈妈生日" --category birthday --calendar lunar --month 8 --day 15 --remind-days 7 --note "喜欢鲜花，忌海鲜" --idempotency-key "ann-mom-bday"
+node scripts/open-one.mjs anniversary-update "$ANN_ID" --note "喜欢鲜花，忌海鲜；2026年送了护颈仪"
+node scripts/open-one.mjs anniversary-update "$ANN_ID" --archive
+
+# 8. 标签汇总、重命名/合并与删除（写操作前务必先执行 tags 确认影响条数）
+node scripts/open-one.mjs tags
+node scripts/open-one.mjs tag-rename "#旧标签" "#新标签"
+node scripts/open-one.mjs tag-delete "#旧标签"
+node scripts/open-one.mjs tag-delete "#旧标签" --replace-with "#兜底标签"
+
+# 9. 未来提醒计划预览、单条任务提醒覆写 / 延后（snooze）与习惯多槽位提醒
+node scripts/open-one.mjs upcoming --hours 24 --limit 10
+node scripts/open-one.mjs update "$TASK_ID" --snooze-until "2026-12-26 15:30"
+node scripts/open-one.mjs update "$TASK_ID" --mute-reminder
+node scripts/open-one.mjs habit-update "$HABIT_ID" --reminder-slots "09:00,11:00,12:00"
+
+# 10. 核对审计日志
 node scripts/open-one.mjs activity --limit 10
 ```
 

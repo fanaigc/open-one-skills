@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.4.0';
+const CLI_VERSION = '0.7.0';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -27,9 +27,15 @@ const BOOLEAN_FLAGS = new Set([
   'all',
   'archive',
   'unarchive',
+  'no-leap',
+  'yearly',
   'undo',
   'backfill',
   'force',
+  'leap',
+  'once',
+  'mute-reminder',
+  'unmute-reminder',
 ]);
 
 const MULTI_FLAGS = new Set(['subtask']);
@@ -250,9 +256,9 @@ function printHelp() {
   open-one.mjs week [--start YYYY-MM-DD]
   open-one.mjs calendar [--month YYYY-MM] [--year YYYY --month M]
   open-one.mjs library [--kind all|inbox|template] [--query <关键词>] [--include-scheduled]
-  open-one.mjs search <关键词> [--types task,summary,habit_checkin] [--limit 20] [--offset 0] [--include-drafts] [--include-archived]
-  open-one.mjs add <自然语言文本> [--date YYYY-MM-DD|""] [--reference-date YYYY-MM-DD] [--tag #标签] [--duration 30m] [--duration-minutes 30] [--note <备注>] [--subtask <步骤>] [--mit] [--kind inbox|template] [--actor <名>] [--idempotency-key <键>]
-  open-one.mjs update <taskId> [--title <标题>] [--done|--undone] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--note <备注>] [--actor <名>]
+  open-one.mjs search <关键词> [--types task,summary,habit_checkin,anniversary] [--limit 20] [--offset 0] [--include-drafts] [--include-archived]
+  open-one.mjs add <自然语言文本> [--date YYYY-MM-DD|""] [--reference-date YYYY-MM-DD] [--tag #标签] [--duration 30m] [--duration-minutes 30] [--note <备注>] [--remind-at "YYYY-MM-DD HH:mm"] [--mute-reminder] [--subtask <步骤>] [--mit] [--kind inbox|template] [--actor <名>] [--idempotency-key <键>]
+  open-one.mjs update <taskId> [--title <标题>] [--done|--undone] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--note <备注>] [--remind-at "YYYY-MM-DD HH:mm"|""] [--snooze-until "YYYY-MM-DD HH:mm"|""] [--mute-reminder|--unmute-reminder] [--actor <名>]
   open-one.mjs delete <taskId> [--actor <名>]
   open-one.mjs import-library <itemId> [--date YYYY-MM-DD] [--mit] [--actor <名>]
   open-one.mjs promote-mit <taskId> [--date YYYY-MM-DD] [--actor <名>]
@@ -263,9 +269,18 @@ function printHelp() {
   open-one.mjs plan [--date YYYY-MM-DD] [--file <json路径>] [--replace] [--actor <名>] [--idempotency-key <键>]
   open-one.mjs summary [--date YYYY-MM-DD] [--mood 心流专注|平稳推进|略感疲惫|需要休息] [--highlight <高光>] [--tomorrow-tip <微调>] [--note <正文>] [--draft] [--actor <名>]
   open-one.mjs habits [--all] [--date YYYY-MM-DD]
-  open-one.mjs habit-add <习惯名称> [--tag #健康习惯] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--backfill-limit 1] [--actor <名>]
-  open-one.mjs habit-update <habitId> [--title <名称>] [--tag #标签] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--backfill-limit N] [--archive|--unarchive] [--actor <名>]
+  open-one.mjs habit-add <习惯名称> [--tag #健康习惯] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--reminder-slots "09:00,11:00,12:00"] [--mute-reminder] [--backfill-limit 1] [--actor <名>]
+  open-one.mjs habit-update <habitId> [--title <名称>] [--tag #标签] [--period morning|afternoon|evening|any] [--reminder HH:MM] [--reminder-slots "09:00,11:00,12:00"] [--mute-reminder|--unmute-reminder] [--backfill-limit N] [--archive|--unarchive] [--actor <名>]
   open-one.mjs checkin <habitId或名称> [--date YYYY-MM-DD] [--undo] [--backfill] [--force] [--note <备注>] [--actor <名>] [--idempotency-key <键>]
+  open-one.mjs anniversaries [--within-days N] [--category birthday|anniversary|countdown|renewal] [--all]
+  open-one.mjs anniversary-preview --calendar solar|lunar --month M --day D [--year YYYY] [--leap] [--once] [--category birthday|anniversary|countdown|renewal] [--remind-days 7]
+  open-one.mjs anniversary-add <标题> --month M --day D [--year YYYY] [--category birthday|anniversary|countdown|renewal] [--calendar solar|lunar] [--leap] [--once] [--remind-days 7] [--note <备注>] [--actor <名>] [--idempotency-key <键>]
+  open-one.mjs anniversary-update <id> [--title <标题>] [--month M] [--day D] [--year YYYY|null] [--category ...] [--calendar solar|lunar] [--leap|--no-leap] [--once|--yearly] [--remind-days N] [--note <备注>] [--archive|--unarchive] [--actor <名>]
+  open-one.mjs anniversary-delete <id> [--actor <名>]
+  open-one.mjs upcoming [--hours 24] [--limit 10]
+  open-one.mjs tags
+  open-one.mjs tag-rename <原标签> <目标标签> [--actor <名>]
+  open-one.mjs tag-delete <标签> [--replace-with <#兜底标签>] [--actor <名>]
   open-one.mjs activity [--limit 20]`);
 }
 
@@ -479,6 +494,8 @@ async function main() {
         payload.durationMinutes = mins;
       }
       if (typeof flags.note === 'string') payload.note = flags.note;
+      if (typeof flags['remind-at'] === 'string') payload.remindAt = flags['remind-at'];
+      if (flags['mute-reminder'] === true) payload.reminderEnabled = false;
       if (Array.isArray(flags.subtask) && flags.subtask.length > 0) {
         payload.subtasks = flags.subtask.map((s) => String(s).trim()).filter(Boolean);
       }
@@ -528,6 +545,25 @@ async function main() {
       }
       if (typeof flags.note === 'string') {
         payload.note = flags.note;
+        hasChange = true;
+      }
+      if (typeof flags['remind-at'] === 'string') {
+        payload.remindAt = flags['remind-at'] === 'null' ? null : flags['remind-at'];
+        hasChange = true;
+      }
+      if (typeof flags['snooze-until'] === 'string') {
+        payload.snoozedUntil = flags['snooze-until'] === 'null' ? null : flags['snooze-until'];
+        hasChange = true;
+      }
+      if (flags['mute-reminder'] === true && flags['unmute-reminder'] === true) {
+        throw new Error('不能同时传入 --mute-reminder 与 --unmute-reminder');
+      }
+      if (flags['mute-reminder'] === true) {
+        payload.reminderEnabled = false;
+        hasChange = true;
+      }
+      if (flags['unmute-reminder'] === true) {
+        payload.reminderEnabled = true;
         hasChange = true;
       }
       if (typeof flags.date === 'string') {
@@ -721,6 +757,13 @@ async function main() {
       if (typeof flags.tag === 'string') payload.tag = flags.tag;
       if (typeof flags.period === 'string') payload.targetPeriod = flags.period;
       if (typeof flags.reminder === 'string') payload.reminderTime = flags.reminder;
+      if (typeof flags['reminder-slots'] === 'string') {
+        payload.reminderSlots = flags['reminder-slots']
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+      if (flags['mute-reminder'] === true) payload.reminderEnabled = false;
       if (typeof flags['backfill-limit'] === 'string') {
         const lim = Number(flags['backfill-limit']);
         if (!Number.isInteger(lim) || lim < 0 || lim > 31) {
@@ -757,6 +800,24 @@ async function main() {
       }
       if (typeof flags.reminder === 'string') {
         payload.reminderTime = flags.reminder;
+        hasChange = true;
+      }
+      if (typeof flags['reminder-slots'] === 'string') {
+        payload.reminderSlots = flags['reminder-slots']
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        hasChange = true;
+      }
+      if (flags['mute-reminder'] === true && flags['unmute-reminder'] === true) {
+        throw new Error('不能同时传入 --mute-reminder 与 --unmute-reminder');
+      }
+      if (flags['mute-reminder'] === true) {
+        payload.reminderEnabled = false;
+        hasChange = true;
+      }
+      if (flags['unmute-reminder'] === true) {
+        payload.reminderEnabled = true;
         hasChange = true;
       }
       if (typeof flags['backfill-limit'] === 'string') {
@@ -809,6 +870,221 @@ async function main() {
         method: 'POST',
         body: payload,
         idempotencyKey,
+      });
+      break;
+    }
+
+    case 'anniversaries': {
+      const qs = new URLSearchParams();
+      if (flags.all === true) qs.set('includeArchived', 'true');
+      if (typeof flags.category === 'string' && flags.category.trim()) {
+        qs.set('category', flags.category.trim());
+      }
+      if (typeof flags['within-days'] === 'string') {
+        const d = Number(flags['within-days']);
+        if (!Number.isInteger(d) || d < 0 || d > 366) {
+          throw new Error('--within-days 必须为 0-366 的整数');
+        }
+        qs.set('withinDays', String(d));
+      }
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      out = await apiRequest(`/api/anniversaries${suffix}`);
+      break;
+    }
+
+    case 'anniversary-add': {
+      const title = positionals.slice(1).join(' ').trim();
+      const month = Number(flags.month);
+      const day = Number(flags.day);
+      if (!title || !Number.isInteger(month) || !Number.isInteger(day)) {
+        throw new Error(
+          '用法: open-one.mjs anniversary-add <标题> --month M --day D [--year YYYY] [--calendar solar|lunar] [--category birthday|anniversary|countdown|renewal]',
+        );
+      }
+      const payload = {
+        title,
+        month,
+        day,
+        source: 'skill',
+        actor,
+      };
+      if (typeof flags.year === 'string' && flags.year.trim()) {
+        payload.year = Number(flags.year);
+      }
+      if (typeof flags.category === 'string') payload.category = flags.category;
+      if (typeof flags.calendar === 'string') payload.calendarType = flags.calendar;
+      if (flags.leap === true) payload.isLeapMonth = true;
+      if (flags.once === true) payload.repeat = 'none';
+      if (typeof flags['remind-days'] === 'string') {
+        payload.remindDaysBefore = Number(flags['remind-days']);
+      }
+      if (typeof flags.note === 'string') payload.note = flags.note;
+      if (idempotencyKey) payload.clientRequestId = idempotencyKey;
+
+      out = await apiRequest('/api/anniversaries', {
+        method: 'POST',
+        body: payload,
+        idempotencyKey,
+      });
+      break;
+    }
+
+    case 'anniversary-update': {
+      const id = positionals[1];
+      if (!id) throw new Error('用法: open-one.mjs anniversary-update <anniversaryId> [选项]');
+      if (flags.archive === true && flags.unarchive === true) {
+        throw new Error('不能同时传入 --archive 与 --unarchive');
+      }
+      const payload = { source: 'skill', actor };
+      let hasChange = false;
+      if (typeof flags.title === 'string') {
+        payload.title = flags.title;
+        hasChange = true;
+      }
+      if (typeof flags.category === 'string') {
+        payload.category = flags.category;
+        hasChange = true;
+      }
+      if (typeof flags.calendar === 'string') {
+        payload.calendarType = flags.calendar;
+        hasChange = true;
+      }
+      if (typeof flags.year === 'string') {
+        payload.year = flags.year === 'null' || flags.year === '' ? null : Number(flags.year);
+        hasChange = true;
+      }
+      if (typeof flags.month === 'string') {
+        payload.month = Number(flags.month);
+        hasChange = true;
+      }
+      if (typeof flags.day === 'string') {
+        payload.day = Number(flags.day);
+        hasChange = true;
+      }
+      if (flags.leap === true) {
+        payload.isLeapMonth = true;
+        hasChange = true;
+      }
+      if (flags['no-leap'] === true) {
+        payload.isLeapMonth = false;
+        hasChange = true;
+      }
+      if (flags.once === true) {
+        payload.repeat = 'none';
+        hasChange = true;
+      }
+      if (flags.yearly === true) {
+        payload.repeat = 'yearly';
+        hasChange = true;
+      }
+      if (typeof flags['remind-days'] === 'string') {
+        payload.remindDaysBefore = Number(flags['remind-days']);
+        hasChange = true;
+      }
+      if (typeof flags.note === 'string') {
+        payload.note = flags.note;
+        hasChange = true;
+      }
+      if (flags.archive === true) {
+        payload.archived = true;
+        hasChange = true;
+      }
+      if (flags.unarchive === true) {
+        payload.archived = false;
+        hasChange = true;
+      }
+      if (!hasChange) {
+        throw new Error('anniversary-update 至少需要提供一个更新字段');
+      }
+      out = await apiRequest(`/api/anniversaries/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: payload,
+      });
+      break;
+    }
+
+    case 'anniversary-preview': {
+      const calendarType = typeof flags.calendar === 'string' ? flags.calendar : 'solar';
+      const month = Number(flags.month);
+      const day = Number(flags.day);
+      if (!Number.isInteger(month) || !Number.isInteger(day)) {
+        throw new Error(
+          '用法: open-one.mjs anniversary-preview --calendar solar|lunar --month M --day D [--year YYYY] [--leap] [--once] [--category birthday|anniversary|countdown|renewal] [--remind-days 7]',
+        );
+      }
+      const sp = new URLSearchParams({
+        calendarType,
+        month: String(month),
+        day: String(day),
+        isLeapMonth: flags.leap === true ? 'true' : 'false',
+        repeat: flags.once === true ? 'none' : 'yearly',
+        category: typeof flags.category === 'string' ? flags.category : 'anniversary',
+        remindDaysBefore: typeof flags['remind-days'] === 'string' ? flags['remind-days'] : '7',
+      });
+      if (typeof flags.year === 'string' && flags.year.trim()) {
+        sp.set('year', flags.year.trim());
+      }
+      out = await apiRequest(`/api/anniversaries/preview?${sp.toString()}`);
+      break;
+    }
+
+    case 'upcoming': {
+      const hours = typeof flags.hours === 'string' ? Number(flags.hours) : 24;
+      const limit = typeof flags.limit === 'string' ? Number(flags.limit) : 10;
+      const safeHours = Number.isFinite(hours) && hours > 0 ? Math.min(72, Math.round(hours)) : 24;
+      const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(50, Math.round(limit)) : 10;
+      out = await apiRequest(`/api/reminders/upcoming?hours=${safeHours}&limit=${safeLimit}`);
+      break;
+    }
+
+    case 'anniversary-delete': {
+      const id = positionals[1];
+      if (!id) throw new Error('用法: open-one.mjs anniversary-delete <anniversaryId>');
+      const q = `?source=skill&actor=${encodeURIComponent(actor)}`;
+      out = await apiRequest(`/api/anniversaries/${encodeURIComponent(id)}${q}`, {
+        method: 'DELETE',
+      });
+      break;
+    }
+
+    case 'tags': {
+      out = await apiRequest('/api/tags');
+      break;
+    }
+
+    case 'tag-rename': {
+      const fromTag = positionals[1];
+      const toTag = positionals[2];
+      if (!fromTag || !toTag) {
+        throw new Error('用法: open-one.mjs tag-rename <原标签> <目标标签> [--actor <名>]');
+      }
+      out = await apiRequest('/api/tags/rename', {
+        method: 'POST',
+        body: {
+          fromTag,
+          toTag,
+          source: 'skill',
+          actor,
+        },
+      });
+      break;
+    }
+
+    case 'tag-delete': {
+      const tag = positionals[1];
+      if (!tag) {
+        throw new Error('用法: open-one.mjs tag-delete <标签> [--replace-with <#兜底标签>] [--actor <名>]');
+      }
+      const replacementTag =
+        typeof flags['replace-with'] === 'string' ? flags['replace-with'] : '';
+      out = await apiRequest('/api/tags/delete', {
+        method: 'POST',
+        body: {
+          tag,
+          replacementTag,
+          source: 'skill',
+          actor,
+        },
       });
       break;
     }
