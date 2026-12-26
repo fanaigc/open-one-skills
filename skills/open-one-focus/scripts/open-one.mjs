@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.3.0';
+const CLI_VERSION = '0.4.0';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
@@ -22,6 +22,8 @@ const BOOLEAN_FLAGS = new Set([
   'replace',
   'draft',
   'include-scheduled',
+  'include-drafts',
+  'include-archived',
   'all',
   'archive',
   'unarchive',
@@ -248,6 +250,7 @@ function printHelp() {
   open-one.mjs week [--start YYYY-MM-DD]
   open-one.mjs calendar [--month YYYY-MM] [--year YYYY --month M]
   open-one.mjs library [--kind all|inbox|template] [--query <关键词>] [--include-scheduled]
+  open-one.mjs search <关键词> [--types task,summary,habit_checkin] [--limit 20] [--offset 0] [--include-drafts] [--include-archived]
   open-one.mjs add <自然语言文本> [--date YYYY-MM-DD|""] [--reference-date YYYY-MM-DD] [--tag #标签] [--duration 30m] [--duration-minutes 30] [--note <备注>] [--subtask <步骤>] [--mit] [--kind inbox|template] [--actor <名>] [--idempotency-key <键>]
   open-one.mjs update <taskId> [--title <标题>] [--done|--undone] [--date YYYY-MM-DD|null] [--kind inbox|template] [--tag #标签] [--duration 30m] [--time-type scheduled|deadline|flexible] [--time-label <时刻>] [--note <备注>] [--actor <名>]
   open-one.mjs delete <taskId> [--actor <名>]
@@ -420,9 +423,41 @@ async function main() {
           (a, b) => b.date.localeCompare(a.date) || Number(b.isMit) - Number(a.isMit),
         );
         resultData.scheduledTasks = scheduledTasks.slice(0, 50);
+        resultData.scheduledHasMore = scheduledTasks.length > 50;
       }
 
       out = { ok: true, rev: ws.rev, data: resultData };
+      break;
+    }
+
+    case 'search': {
+      const query = positionals.slice(1).join(' ').trim();
+      if (!query) {
+        throw new Error(
+          '用法: open-one.mjs search <关键词> [--types task,summary,habit_checkin] [--limit 20] [--offset 0] [--include-drafts] [--include-archived]',
+        );
+      }
+      const qs = new URLSearchParams({ q: query });
+      if (typeof flags.types === 'string' && flags.types.trim()) {
+        qs.set('types', flags.types.trim());
+      }
+      if (flags['include-drafts'] === true) qs.set('includeDrafts', 'true');
+      if (flags['include-archived'] === true) qs.set('includeArchived', 'true');
+      if (typeof flags.limit === 'string') {
+        const lim = Number(flags.limit);
+        if (!Number.isInteger(lim) || lim < 1 || lim > 50) {
+          throw new Error('--limit 必须为 1-50 的整数');
+        }
+        qs.set('limit', String(lim));
+      }
+      if (typeof flags.offset === 'string') {
+        const off = Number(flags.offset);
+        if (!Number.isInteger(off) || off < 0) {
+          throw new Error('--offset 必须为 >= 0 的整数');
+        }
+        qs.set('offset', String(off));
+      }
+      out = await apiRequest(`/api/search?${qs.toString()}`);
       break;
     }
 
@@ -753,7 +788,9 @@ async function main() {
     case 'checkin': {
       const target = positionals.slice(1).join(' ').trim();
       if (!target) {
-        throw new Error('用法: open-one.mjs checkin <habitId或习惯名称> [--date YYYY-MM-DD] [--undo] [--note <备注>]');
+        throw new Error(
+          '用法: open-one.mjs checkin <habitId或习惯名称> [--date YYYY-MM-DD] [--undo] [--force] [--note <备注>] [--idempotency-key <键>]',
+        );
       }
       const isHabitId = target.startsWith('hab_');
       const payload = {

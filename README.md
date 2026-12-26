@@ -36,7 +36,7 @@ Point the skill to your running `open-one` server using **either** environment v
 ```bash
 export OPEN_ONE_API_URL="http://<YOUR_SERVER_HOST>:3001"
 # Optional: set only if your server enables Bearer token auth.
-# For daily AI assistants, prefer a restricted safe-write token (blocks physical deletes, replaceExisting & force backfill).
+# For daily AI assistants, prefer a restricted safe-write token (blocks physical deletes, replaceExisting, force backfill & raising backfill limits).
 export OPEN_ONE_API_TOKEN=""
 ```
 
@@ -60,18 +60,18 @@ Run from the installed `open-one-focus` directory:
 ```bash
 node scripts/open-one.mjs doctor
 node scripts/open-one.mjs today
-node scripts/open-one.mjs habits
+node scripts/open-one.mjs search "关键词"
 ```
 
-## Supported CLI Commands (22)
+## Supported CLI Commands (23)
 
 | Category | Commands |
 | --- | --- |
-| Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `library`, `activity` |
-| Task & MIT Management | `add` (with `--duration-minutes`, `--subtask`, `--note`), `update` (with `--note`), `delete`, `promote-mit`, `clear-mit`, `plan` |
+| Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `library` (`--include-scheduled`), `search` (cross-domain search), `activity` |
+| Task & MIT Management | `add` (`--duration-minutes`, `--subtask`, `--note`), `update` (`--note`), `delete`, `promote-mit`, `clear-mit`, `plan` |
 | Library & Subtasks | `import-library`, `add-subtask`, `update-subtask`, `delete-subtask` |
-| Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update`, `checkin` (supports `--undo`, `--backfill`, `--force`, `--note`, `--idempotency-key`) |
-| Daily Reflection | `summary` (supports `--draft`) |
+| Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update`, `checkin` (`--undo`, `--force`, `--note`, `--idempotency-key`) |
+| Daily Reflection | `summary` (confirm in chat before writing) |
 
 Run `node scripts/open-one.mjs --help` for full options and examples.
 
@@ -79,8 +79,8 @@ Run `node scripts/open-one.mjs --help` for full options and examples.
 
 If your agent host natively supports Streamable HTTP MCP, you can also attach:
 
-- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, 12 tools including `manage_habit` & `checkin_habit`)
-- Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
+- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **13 tools**: 5 read-only including `search_all`, 8 write including `manage_habit` & `checkin_habit`)
+- Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (three distinct streak definitions, idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
 
 ## License
 

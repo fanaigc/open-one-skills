@@ -22,11 +22,12 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
 4. **高危删除、替换与越额补签必须先确认**：
    - `delete` 会物理删除任务并级联删除子任务，`delete-subtask` 会物理删除单条子任务（均仅 `full` 凭据可用）；
    - `plan --replace`（或 JSON 内 `replaceExisting: true`）会**物理删除目标日全部未完成任务（含未完成 MIT）及子任务**；
-   - `checkin --force`（跳过习惯每自然月补签上限，专用于一次性迁入历史记录）仅 `full` 凭据可用；日常补签须遵守习惯的 `monthlyBackfillLimit`，且禁止对未来日期打卡；
+   - `checkin --force`（跳过习惯每自然月补签上限，专用于一次性迁入历史记录）与调高 `monthlyBackfillLimit` 均仅 `full` 凭据可用；**日常补签超额时直接停止并告知用户，严禁自行调大 `monthlyBackfillLimit` 来绕过补签限制**；历史迁入经用户明确确认后，由 `full` 凭据逐日传 `--force`（每个日期使用独立幂等键），不改动长期额度；
    - 默认只追加（不传 `--replace`）。凡涉及删除、替换或越额补签，必须先向用户说明清单并取得明确同意。
 5. **保护用户原有复盘手记（确认式晚间收口）**：
    - 严禁自动帮用户勾选完成任务、擅自改期、清空 MIT 或猜测心情；
-   - 写入每日总结前，先读取目标日已有的 `highlight` 与 `note`，在对话中拟稿并展示差异，经用户明确确认后再写入（未确认前可用 `--draft`）；保存时显式保留已有非空内容并写后回读。
+   - **未获用户确认前，严禁调用 `summary`（包括 `--draft`）**——`summary --draft` 不是只读预览，仍会发送 `PUT` 写入数据库并把 `saved` 置为 `false`！未确认前请**只在对话中拟稿并展示差异**；
+   - 经用户明确确认后再写入，写入前先回读目标日已有的 `highlight` 与 `note`，显式保留已有非空内容并写后回读核对。
 6. **区分多步工具的部分失败**：
    - 通过 MCP 调用 `upsert_mit` 或 `update_task` 同时组合多个动作时，各步骤分独立事务执行，后一步失败**不会回滚前一步**；收到 `result.isError: true` 时先回读状态再止损。
 
@@ -35,7 +36,14 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
 - **MIT（今日要事）**：每日最多 1 条，必须有明确日期（无日期任务不能设为 MIT）。`clear-mit` 会将 MIT **降级**为普通待办，不删除任务与子任务。
 - **日期参数区分**：`add` 不传 `--date` 时按文本解析日期或默认今日；`--date ""` 存入任务库（默认 `inbox`）；`update --date null` 退回任务库（可配合 `--kind inbox|template`）。
 - **任务库（`inbox` vs `template`）**：使用 `import-library <itemId>` 导入某日——`inbox` 为**原子移动**（原条目从收集箱消失，子任务跟随），`template` 为**克隆**（保留原模板）；不要把“按标题复制新建”误报为“已从收集箱移入今日”。
-- **每日打卡（Habits）**：习惯独立建表（不混入任务表）；「每日重点」由当日 `MIT.completed` 自动派生为 `mitStreak`，无需手动建习惯。`today` / `week` / `calendar` 均会一并返回习惯状态与提醒时刻（`reminderTime`）；按名称打卡若命中多个活跃习惯会返回 `409 CONFLICT` 并列出候选 ID，请向用户确认后改传 `habitId`。
+- **三套连续天数口径（严禁混用）**：
+  - `streak.currentStreak`：**普通任务或 MIT 任一完成**的排期日期连续数（按任务排期 `date` 算，不含习惯、复盘与无日期库项）。
+  - `mitStreak.currentStreak`：**仅已完成 MIT** 的连续天数（自动派生，无需手动建习惯）。
+  - `habits[].currentStreak`：**各自定义习惯各自独立**的连续天数（来自 `habit_checkins`）。
+- **检索能力分工（避免漏查或误以为不能搜）**：
+  - **跨域关键词搜索**（推荐用于回忆历史备注/总结/打卡/任务）：CLI `search "<关键词>"` 或 MCP `search_all({ q })`，一次查任务标题/标签/`note`/子任务、已保存每日总结与活跃习惯打卡备注（按日期降序返回短摘录，支持 `--limit`/`--offset` 分页，`--include-drafts` / `--include-archived` 纳入草稿与归档习惯）。
+  - **任务库与排期任务检索**：CLI `library --query "<关键词>" --include-scheduled` 或 MCP `list_library({ query, includeScheduled: true })`，仅匹配标题/标签/子任务，已排期部分最多返回 50 条（`scheduledHasMore: true` 表示有更多）。
+- **每日打卡（Habits）**：习惯独立建表（不混入任务表）；`today` / `week` / `calendar` 均会一并返回 `mitStreak` 与 `habits`（含 `reminderTime` 与 `todayChecked`）；按名称打卡若命中多个活跃习惯会返回 `409 CONFLICT` 并列出候选 ID，请向用户确认后改传 `habitId`。禁止对未来日期打卡。
 - **常用枚举**：
   - `--time-type`：`scheduled`（指定时段）| `deadline`（截止时间）| `flexible`（随时可做）
   - `--period`（习惯期望时段）：`morning` | `afternoon` | `evening` | `any`
@@ -62,12 +70,14 @@ compatibility: Node.js >= 22 (zero external npm dependencies)
 # 0. 一键诊断联通、鉴权与当前服务端日期（绝不回显令牌明文）
 node scripts/open-one.mjs doctor
 
-# 1. 读取今日、指定日、本周、月度热力图与任务库
+# 1. 读取今日、指定日、本周、月度热力图、任务库与跨域全文检索
 node scripts/open-one.mjs today
 node scripts/open-one.mjs today --date "$TARGET_DATE"
 node scripts/open-one.mjs week
 node scripts/open-one.mjs calendar --month "2026-12"
 node scripts/open-one.mjs library --kind inbox --query "$KEYWORD"
+node scripts/open-one.mjs library --query "$KEYWORD" --include-scheduled
+node scripts/open-one.mjs search "$KEYWORD" --limit 20
 
 # 2. 自然语言快记（务必传唯一幂等键；支持 --duration-minutes、--subtask、--note）
 REQ_KEY="add-$(date +%Y%m%d%H%M%S)-01"
@@ -99,11 +109,14 @@ node scripts/open-one.mjs summary \
   --note "$PRESERVED_OR_UPDATED_NOTE" \
   --tomorrow-tip "$TOMORROW_TIP"
 
-# 6. 每日打卡（新建习惯、按名/ID 打卡、历史补签、撤销）
+# 6. 每日打卡（新建习惯、按名/ID 打卡、常规补签、管理员确认后历史迁入、撤销）
 node scripts/open-one.mjs habits
 node scripts/open-one.mjs habit-add "健身操" --tag "#健康习惯" --reminder "12:00" --backfill-limit 1
 node scripts/open-one.mjs checkin "健身操" --idempotency-key "chk-20261226-01"
-node scripts/open-one.mjs checkin "健身操" --date "2026-12-25" --backfill --note "补录昨日"
+# 常规补签（过去日期自动计为补签并校验当月额度，不改 monthlyBackfillLimit）
+node scripts/open-one.mjs checkin "健身操" --date "2026-12-25" --note "补录昨日" --idempotency-key "chk-20261225-01"
+# 一次性历史迁入（仅 full 凭据且须先获用户确认，逐日传 --force 与独立幂等键）
+node scripts/open-one.mjs checkin "健身操" --date "2026-12-22" --force --note "历史迁入" --idempotency-key "mig-gym-20261222"
 node scripts/open-one.mjs checkin "健身操" --undo
 
 # 7. 核对审计日志
