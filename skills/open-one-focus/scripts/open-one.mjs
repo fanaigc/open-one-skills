@@ -8,12 +8,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const CLI_VERSION = '0.11.1';
+const CLI_VERSION = '0.12.0';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const CANDIDATE_REPO_ROOT = path.resolve(__dirname, '../../..');
 
 const BOOLEAN_FLAGS = new Set([
+  'compact',
   'help',
   'version',
   'mit',
@@ -268,6 +269,10 @@ function printHelp() {
 当前目标地址: ${BASE_URL}（可通过环境变量 OPEN_ONE_API_URL / OPEN_ONE_API_TOKEN 或 ~/.config/open-one/env 配置）
 
 用法:
+  open-one.mjs markers --year YYYY
+  open-one.mjs today --compact
+  update: --expected-rev <版本号>
+  add/update: --time-type scheduled|deadline --time-label HH:mm --reminder-lead 0..1440|-1|null
   open-one.mjs doctor
   open-one.mjs health
   open-one.mjs today [--date YYYY-MM-DD]
@@ -350,6 +355,29 @@ async function runDoctor() {
   };
 }
 
+async function applySchedule(flags, payload, create) {
+  if (create && flags['time-type'] !== undefined) payload.timeType = flags['time-type'];
+  if (create && flags['time-label'] !== undefined) payload.timeLabel = flags['time-label'];
+  const lead = flags['reminder-lead'];
+  if (lead !== undefined) {
+    if (typeof lead !== 'string' || !/^(null|-1|[0-9]+)$/.test(lead) || Number(lead) > 1440) throw new Error('提醒提前分钟无效');
+    payload.reminderLeadMinutes = lead === 'null' ? null : Number(lead);
+  }
+  if (!create && flags['expected-rev'] !== undefined) {
+    const rev = flags['expected-rev'];
+    if (typeof rev !== 'string' || !/^\d+$/.test(rev)) throw new Error('版本号无效');
+    payload.expectedRev = Number(rev);
+  }
+  if (payload.expectedRev !== undefined || lead !== undefined || (create && (payload.timeType || payload.timeLabel || /只提醒|提醒我|提前.*分钟提醒|[一二三四五六七八九十0-9]点/.test(payload.text)))) {
+    const api = await apiRequest('/api/openapi.json');
+    const route = create ? api.paths?.['/api/tasks/quick-add']?.post : api.paths?.['/api/tasks/{id}']?.patch;
+    const props = route?.requestBody?.content?.['application/json']?.schema?.properties;
+    if (!props?.reminderLeadMinutes || (payload.expectedRev !== undefined && !props.expectedRev)) {
+      throw Object.assign(new Error('服务不支持请求的任务字段，未写入'), { code: 'UNSUPPORTED_FEATURE' });
+    }
+  }
+}
+
 async function main() {
   const { positionals, flags } = parseArgs(process.argv.slice(2));
   const cmd = positionals[0];
@@ -383,11 +411,19 @@ async function main() {
       out = await apiRequest('/api/health');
       break;
 
+    case 'markers': {
+      out = await apiRequest('/api/calendar/markers?year=' + encodeURIComponent(flags.year ?? ''));
+      break;
+    }
     case 'today': {
       const date = typeof flags.date === 'string' ? flags.date.trim() : '';
       out = date
         ? await apiRequest(`/api/context/day/${encodeURIComponent(date)}`)
         : await apiRequest('/api/context/today');
+      if (flags.compact) {
+        const { date, todayKey, mit, tasks, progress, mitStreak } = out.data;
+        out.data = { date, todayKey, mit, tasks, progress, mitStreak };
+      }
       break;
     }
 
@@ -536,6 +572,7 @@ async function main() {
       if (typeof flags.kind === 'string') payload.libraryKind = flags.kind;
       if (idempotencyKey) payload.clientRequestId = idempotencyKey;
 
+      await applySchedule(flags, payload, true);
       out = await apiRequest('/api/tasks/quick-add', {
         method: 'POST',
         body: payload,
@@ -554,7 +591,8 @@ async function main() {
         throw new Error('不能同时传入多个状态标志（--done / --undone / --abandon / --reopen 只能选其一）');
       }
       const payload = { source: 'skill', actor };
-      let hasChange = false;
+      await applySchedule(flags, payload, false);
+      let hasChange = 'reminderLeadMinutes' in payload;
       if (typeof flags.title === 'string') {
         payload.title = flags.title;
         hasChange = true;

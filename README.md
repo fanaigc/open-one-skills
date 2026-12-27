@@ -18,14 +18,7 @@ Install or refresh globally into your AI agent / CLI skills directory via [`skil
 npx skills add fanaigc/open-one-skills --skill open-one-focus -g
 ```
 
-Or clone directly into any `agentskills.io`-compatible skills directory (for example `~/.agents/skills/` or `~/.hermes/skills/`):
-
-```bash
-git clone https://github.com/fanaigc/open-one-skills.git /tmp/open-one-skills
-rm -rf ~/.agents/skills/open-one-focus
-cp -R /tmp/open-one-skills/skills/open-one-focus ~/.agents/skills/open-one-focus
-rm -rf /tmp/open-one-skills
-```
+For manual installation, copy the **entire** `skills/open-one-focus/` directory, including [the operations reference](skills/open-one-focus/references/operations.md) and the CLI. Back up your existing skill outside the discovery path before replacing it. Reload the host, then run `node scripts/open-one.mjs version` from the installed skill directory and check for **0.12.0**. Upgrade the server first; restore the backup if the server lacks the new fields.
 
 ## Configuration
 
@@ -64,6 +57,12 @@ node scripts/open-one.mjs upcoming --hours 24
 node scripts/open-one.mjs search "关键词"
 ```
 
+## What’s new in v0.12.0
+
+- Use `today --compact` to locate the current task and `update <id> --done --expected-rev <rev>` to guard against stale context. On conflict, reread before acting. The receipt distinguishes ordinary tasks from MITs and reports whether completion changed.
+- For an exact reminder, use `add "拿酱油" --date "$DAY" --time-type scheduled --time-label 15:30 --reminder-lead 0 --idempotency-key "$KEY"` with a confirmed future date and a stable unique key. Do not also add a custom reminder for that instant. Verify the schedule with `upcoming`; a preview is not a delivery receipt.
+- MCP discovery now includes `get_calendar_markers`, `preview_reminders`, `preview_anniversary` and `list_activity`. Check `tools/list` before writing; older servers may silently ignore unknown fields.
+
 ## What’s new in v0.11.1
 
 A daily reflection can be just one sentence, a mood or an energy level. Keep the original wording in `note`. Highlights and tomorrow’s adjustments are optional, not a questionnaire. When quoting an idea, append it to the reflection body and keep the source note intact. Read the target day first and confirm changes before writing.
@@ -80,11 +79,11 @@ Capture an idea without creating a task. Use `notes --query "<keyword>"` to find
 
 For past reflections, use `search "<keyword>" --types summary` and read the complete entry with `today --date YYYY-MM-DD`. Drafts are excluded unless you pass `--include-drafts`. Idea notes are searched separately.
 
-## Supported CLI Commands (39)
+## Supported CLI Commands (40)
 
 | Category | Commands |
 | --- | --- |
-| Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `library` (`--include-scheduled`), `search` (cross-domain search), `upcoming` (next reminder plan preview), `activity` |
+| Diagnostics & Read | `doctor`, `health`, `today`, `week`, `calendar`, `markers`, `library` (`--include-scheduled`), `search` (cross-domain search), `upcoming` (next reminder plan preview), `activity` |
 | Task, Abandon & MIT Management | `add` (`--duration-minutes`, `--subtask`, `--note`, `--remind-at`, `--mute-reminder`), `update` (`--done`, `--undone`, `--abandon`, `--reopen`, `--note`, `--remind-at`, `--snooze-until`, `--add-reminder`, `--remove-reminder`, `--mute-reminder`), `remind-add` (`--snooze`, `--label`), `remind-remove`, `delete`, `promote-mit`, `clear-mit`, `plan` |
 | Library & Subtasks | `import-library`, `add-subtask`, `update-subtask`, `delete-subtask` |
 | Daily Habits & Check-ins | `habits`, `habit-add`, `habit-update` (`--reminder-slots`, `--mute-reminder`), `checkin` (`--undo`, `--force`, `--note`, `--idempotency-key`) |
@@ -99,7 +98,7 @@ Run `node scripts/open-one.mjs --help` for full options and examples.
 
 If your agent host natively supports Streamable HTTP MCP, you can also attach:
 
-- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **17 tools**: 6 read-only including `search_all` and `list_notes`, 11 write including `manage_note`, `manage_habit`, `checkin_habit`, `manage_tag` & `manage_anniversary`)
+- Endpoint: `POST http://<YOUR_SERVER_HOST>:3001/mcp` (JSON-RPC 2.0, **21 tools**: 10 read-only including `search_all` and `list_notes`, 11 write including `manage_note`, `manage_habit`, `checkin_habit`, `manage_tag` & `manage_anniversary`)
 - Keep `skills/open-one-focus/SKILL.md` enabled alongside MCP for workflow guardrails (three task outcomes — completed / reversible abandoned with MIT auto-vacate / physical delete, separated multi-reminders & non-overwriting snooze, three distinct streak definitions, Webhook vs Bot morning digest dedupe, solar/lunar correction vs conversion, idempotency keys, read-after-write verification, confirmation before destructive operations, and confirmed evening shutdown).
 
 ## License
